@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="TRENCHLINE — OPERATION IRONVEIL. 1944, Vela Pass. A code-drawn cinematic WWII FPS prototype.">
+<title>TRENCHLINE</title>
+<style>/*__STYLE__*/</style>
+</head>
+<body>
+<canvas id="game" aria-label="TRENCHLINE battlefield"></canvas>
+
+<div id="app">
+
+  <!-- ============================================================
+       COMBAT HUD — fixed 1920x1080 design canvas, scaled to fit
+       ============================================================ -->
+  <div class="hud" id="hud" aria-hidden="true">
+
+    <!-- top-left : mission card -->
+    <section class="mission panel cut" id="mission-card" data-phase="clear" aria-label="Mission objectives">
+      <span class="tape tape-mission"></span>
+      <span class="pin pin-tl"></span><span class="pin pin-br"></span>
+      <div class="kicker">
+        <i></i><span>TRENCHLINE // OPERATION IRONVEIL</span><span class="kicker-date">26 OCT 1944</span>
+      </div>
+      <span class="stamp" id="mission-phase">PHASE 01 / 03</span>
+      <h1 id="mission-title">CLEAR THE LOWER <br>VILLAGE</h1>
+      <div class="sub" id="mission-sub">Push through the lower village. Break the outer line.</div>
+      <div class="objectives" id="mission-objectives">
+        <div class="objective-row active" data-obj="0">
+          <span class="box">01</span><span class="obj-label">Clear the lower village</span><em>ACTIVE · 0 / 4</em>
+        </div>
+        <div class="objective-row" data-obj="1">
+          <span class="box"></span><span class="obj-label">Take the church ridge</span><em>PENDING</em>
+        </div>
+        <div class="objective-row" data-obj="2">
+          <span class="box"></span><span class="obj-label">Hold until relief arrives</span><em>PENDING</em>
+        </div>
+      </div>
+      <div class="mission-live">
+        <span class="live-hostiles"><i class="live-dot"></i>HOSTILES <b id="mission-hostiles">--</b></span>
+        <span>KILLS <b id="mission-kills">00</b><span class="slash">/</span><b id="mission-total">00</b></span>
+        <span class="live-sector">SECTOR 14-K</span>
+      </div>
+    </section>
+
+    <!-- top-centre : sliding compass -->
+    <div class="compass" id="compass" aria-label="Compass">
+      <div class="compass-shade"></div>
+      <div class="compass-window">
+        <div class="compass-track" id="compass-track"></div>
+        <div class="compass-needle"><i></i></div>
+      </div>
+      <div class="compass-heading">
+        <b id="compass-dir">N</b><span id="compass-deg">000°</span>
+      </div>
+      <div class="compass-location"><b>▼</b> VELA PASS <span>·</span> CHURCH RIDGE <span>·</span> GRID 14-K</div>
+    </div>
+
+    <!-- small audio state flag, tucked between compass and roster -->
+    <div class="mute-flag" id="mute-flag" aria-live="polite">
+      <svg class="speaker" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 9.5h3.4L12 5.6v12.8L7.4 14.5H4z"/>
+        <path class="wave" d="M15.2 9.1a4.2 4.2 0 0 1 0 5.8M17.8 6.6a7.8 7.8 0 0 1 0 10.8"/>
+        <path class="mute-slash" d="M4.6 4.6l14.8 14.8"/>
+      </svg>
+      <span id="mute-text">AUDIO ON</span>
+    </div>
+
+    <!-- top-right : squad roster -->
+    <aside class="roster panel cut" aria-label="Squad roster">
+      <span class="tape tape-roster"></span>
+      <div class="roster-head">
+        <svg class="star" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2l2.7 6.3 6.8.6-5.2 4.5 1.6 6.6L12 16.6 6.1 20l1.6-6.6L2.5 8.9l6.8-.6z"/></svg>
+        <span>DOG COMPANY</span><em>2 SECTION · 4 MEN</em>
+      </div>
+      <div class="radio"><span class="on">RADIO NET · CH 03</span><span id="roster-range">RANGE 18 M</span></div>
+      <div class="soldier me" id="soldier-self">
+        <div class="name">SGT. MILLER <small id="self-role">YOU · ASSAULT</small></div>
+        <div class="mini"><i id="self-hp-fill" style="width:100%"></i></div>
+        <span class="num" id="self-hp-num">100</span>
+      </div>
+      <div class="soldier">
+        <div class="name">PVT. DUVAL <small>RIFLEMAN</small></div>
+        <div class="mini"><i style="width:61%"></i></div>
+        <span class="num">61</span>
+      </div>
+      <div class="soldier">
+        <div class="name">CPL. OKORO <small>SUPPORT</small></div>
+        <div class="mini"><i style="width:89%"></i></div>
+        <span class="num">89</span>
+      </div>
+      <div class="soldier hurt">
+        <div class="name">PVT. WEBB <small>MEDIC</small></div>
+        <div class="mini"><i style="width:38%"></i></div>
+        <span class="num">38</span>
+      </div>
+      <div class="roster-foot">
+        <span><i class="net-dot"></i>NET LINK STABLE</span>
+        <span>FREQ 7.240</span>
+      </div>
+    </aside>
+
+    <!-- bottom-left : field condition / vitals -->
+    <section class="health panel cut" id="health-card" aria-label="Field condition">
+      <span class="pin pin-tl"></span><span class="pin pin-br"></span>
+      <div class="topline">
+        <span>FIELD CONDITION / <b id="health-tone">STABLE</b></span>
+        <span class="state" id="health-evac">EVAC NOT REQUIRED</span>
+      </div>
+      <div class="main">
+        <div class="num"><strong id="health-num">100</strong><span>/<span id="health-max">100</span></span></div>
+        <div class="detail">
+          <div class="condition"><span id="health-condition">STABLE · MOBILE</span><span class="cond-tag" id="health-tag">READY</span></div>
+          <div class="bar" id="health-bar">
+            <i class="on edge"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+          </div>
+          <div class="legend"><span>HEALTH <b id="health-legend">100 / 100</b></span><span>PULSE <b id="pulse-num">72</b> BPM</span></div>
+        </div>
+      </div>
+      <div class="ecg" aria-hidden="true">
+        <svg class="ecg-svg" viewBox="0 0 720 28" preserveAspectRatio="none">
+          <path d="M0 15 H46 L52 13 L58 17 L64 6 L70 25 L76 14 L84 15 H120 L126 13 L132 17 L138 6 L144 25 L150 14 L158 15 H360 M360 15 H406 L412 13 L418 17 L424 6 L430 25 L436 14 L444 15 H480 L486 13 L492 17 L498 6 L504 25 L510 14 L518 15 H720" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        </svg>
+      </div>
+      <div class="gear">
+        <span><kbd>Q</kbd>BANDAGE <b>×<span id="bandage-count">2</span></b></span>
+        <span><kbd>M</kbd>AUDIO <b id="audio-mini">ON</b></span>
+        <span class="gear-state" id="gear-state">IN COMBAT</span>
+      </div>
+    </section>
+
+    <!-- bottom-right : M1 Garand ammo card -->
+    <section class="ammo" id="ammo-card" aria-label="Ammunition">
+      <div class="box"></div>
+      <div class="in">
+        <span class="tape tape-ammo"></span>
+        <div class="head"><span>M1 GARAND</span><em>SEMI</em></div>
+        <div class="count"><strong id="ammo-clip">08</strong><span>/ <b id="ammo-reserve">48</b></span></div>
+        <div class="clip" id="ammo-pips" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="ammo-status" id="ammo-status">
+          <span class="reload-prompt" id="reload-prompt">RELOAD <span class="rkey">[R]</span></span>
+          <span class="reload-live">
+            <span class="rl-label">RELOADING</span>
+            <span class="rl-track"><i id="reload-fill"></i></span>
+            <span class="rl-pct" id="reload-pct">0%</span>
+          </span>
+        </div>
+        <div class="foot">
+          <span class="gren">FRAG <b>×1</b></span>
+          <span class="cal">.30-06 SPRINGFIELD <b>· M1</b></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- screen centre : reticle + hitmarker -->
+    <div class="reticle" id="reticle" aria-hidden="true">
+      <span class="ret-ring"></span>
+      <i class="ret-l"></i><i class="ret-r"></i><i class="ret-t"></i><i class="ret-b"></i>
+      <i class="ret-dot"></i>
+      <div class="hitmarker" id="hitmarker">
+        <i class="hm-line hm-a"></i><i class="hm-line hm-b"></i>
+        <span class="hm-ring"></span><span class="hm-core"></span>
+      </div>
+    </div>
+
+    <!-- enemy tags + objective world marker (JS positioned in 1920x1080 virtual px) -->
+    <div class="enemy-tags" id="enemy-tags" aria-hidden="true"></div>
+    <div class="world-marker" id="world-marker" aria-hidden="true">
+      <span class="wm-ring"></span><span class="wm-ring wm-ring2"></span>
+      <span class="wm-diamond"></span>
+      <span class="wm-stem"></span>
+      <div class="wm-card">
+        <span class="wm-state" id="wm-state">OBJECTIVE</span>
+        <b id="wm-label">CHURCH RIDGE</b>
+        <span class="wm-dist" id="wm-distance">38 M</span>
+      </div>
+    </div>
+
+    <!-- centre announcements -->
+    <div class="notify" id="notify" role="status" aria-live="polite">
+      <div class="notify-band">
+        <div class="notify-kicker"><i></i><span id="notify-kicker">FIELD DISPATCH</span><i></i></div>
+        <h2 class="notify-title" id="notify-title">OPERATION IRONVEIL</h2>
+        <p class="notify-sub" id="notify-sub">CLEAR THE LOWER VILLAGE · KEEP MOVING</p>
+      </div>
+    </div>
+
+    <!-- lower-centre : persistent capture / hold objective bar -->
+    <div class="objective-bar" id="objective-bar" aria-live="polite">
+      <div class="obj-top">
+        <span class="obj-kicker"><i></i><span id="objective-mode">OBJECTIVE // CHURCH RIDGE</span></span>
+        <span class="obj-eta" id="objective-eta">ZONE // OUT</span>
+      </div>
+      <div class="obj-main">
+        <span class="obj-dia"></span>
+        <b id="objective-label">TAKING THE RIDGE</b>
+        <span class="obj-value" id="objective-value">0%</span>
+      </div>
+      <div class="obj-track"><i id="objective-fill"></i><span class="obj-ticks"></span></div>
+      <div class="obj-sub" id="objective-sub">STAY IN THE ZONE TO CAPTURE</div>
+    </div>
+
+    <!-- bottom-centre : neutralisation report -->
+    <div class="report" id="report" role="status" aria-live="polite">
+      <div class="report-rule"><i></i><b id="report-title">ENEMY NEUTRALIZED</b><i></i></div>
+      <div class="report-meta" id="report-meta">M1 GARAND · 62 M · +100 REQ</div>
+    </div>
+
+    <!-- small centre-lower hint -->
+    <div class="hint" id="hint" role="status" aria-live="polite"><i></i><span id="hint-text"></span><i></i></div>
+  </div>
+
+  <!-- ============================================================
+       FULL-VIEWPORT FILM LAYER (vignette / grain / scratches / damage)
+       ============================================================ -->
+  <div class="fx" id="fx" aria-hidden="true">
+    <div class="fx-leak"></div>
+    <div class="fx-grain" id="fx-grain"></div>
+    <div class="fx-scratches"></div>
+    <div class="fx-vignette"></div>
+  </div>
+  <div class="damage-flash" id="damage-flash" aria-hidden="true"></div>
+
+  <!-- ============================================================
+       OVERLAYS — start / pause / KIA / victory
+       ============================================================ -->
+  <div class="overlay visible mode-menu" id="overlay" aria-hidden="false">
+    <div class="overlay-stage">
+
+      <!-- ############################## START SCREEN ############################## -->
+      <section class="screen screen-menu active" id="screen-menu" aria-label="TRENCHLINE start menu">
+        <svg class="menu-art" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="tl-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#0b0a08"/><stop offset=".26" stop-color="#201b15"/><stop offset=".48" stop-color="#523c27"/><stop offset=".62" stop-color="#a77442"/><stop offset=".71" stop-color="#e2a95f"/><stop offset=".77" stop-color="#c08a4b"/><stop offset=".84" stop-color="#463321"/><stop offset="1" stop-color="#090807"/>
+            </linearGradient>
+            <radialGradient id="tl-sun" cx=".5" cy=".5" r=".5">
+              <stop offset="0" stop-color="#fff3d2" stop-opacity=".96"/><stop offset=".16" stop-color="#ffdb9c" stop-opacity=".82"/><stop offset=".4" stop-color="#eea95d" stop-opacity=".42"/><stop offset=".72" stop-color="#d98d4d" stop-opacity=".13"/><stop offset="1" stop-color="#d98d4d" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="tl-tower" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#241c15"/><stop offset=".5" stop-color="#15110d"/><stop offset="1" stop-color="#0a0807"/>
+            </linearGradient>
+            <linearGradient id="tl-ground" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1d1711"/><stop offset=".4" stop-color="#0e0c09"/><stop offset="1" stop-color="#060504"/>
+            </linearGradient>
+            <linearGradient id="tl-leftfade" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#0a0908" stop-opacity=".98"/><stop offset=".34" stop-color="#0a0908" stop-opacity=".92"/><stop offset=".56" stop-color="#0a0908" stop-opacity=".58"/><stop offset=".78" stop-color="#0a0908" stop-opacity=".08"/><stop offset="1" stop-color="#0a0908" stop-opacity=".34"/>
+            </linearGradient>
+            <linearGradient id="tl-bottomfade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#090807" stop-opacity="0"/><stop offset=".7" stop-color="#090807" stop-opacity=".7"/><stop offset="1" stop-color="#070605" stop-opacity=".97"/>
+            </linearGradient>
+            <radialGradient id="tl-vig" cx=".67" cy=".45" r=".76">
+              <stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".58" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".8"/>
+            </radialGradient>
+            <filter id="tl-soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+            <filter id="tl-soft2" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+          </defs>
+
+          <!-- sky -->
+          <rect width="1920" height="1080" fill="url(#tl-sky)"/>
+          <g fill="#ffe7ba" opacity=".34">
+            <circle cx="160" cy="112" r="1.4"/><circle cx="318" cy="78" r="1.1"/><circle cx="512" cy="150" r="1.5"/><circle cx="744" cy="86" r="1.2"/><circle cx="980" cy="128" r="1.4"/><circle cx="1550" cy="82" r="1.2"/><circle cx="1736" cy="160" r="1.4"/><circle cx="1840" cy="70" r="1.1"/><circle cx="1104" cy="60" r="1.1"/><circle cx="880" cy="186" r="1"/>
+          </g>
+
+          <!-- low sun & bloom -->
+          <circle cx="1436" cy="486" r="600" fill="url(#tl-sun)"/>
+          <circle cx="1436" cy="486" r="64" fill="#ffe8bd" opacity=".9"/>
+          <circle cx="1436" cy="486" r="108" fill="none" stroke="#ffdca2" stroke-width="1.5" opacity=".26"/>
+          <circle cx="1436" cy="486" r="176" fill="none" stroke="#ffdca2" stroke-width="1" opacity=".12"/>
+
+          <!-- high cloud banks -->
+          <g fill="#16120f" filter="url(#tl-soft)">
+            <ellipse cx="380" cy="164" rx="580" ry="76" opacity=".78"/>
+            <ellipse cx="1090" cy="112" rx="470" ry="52" opacity=".68"/>
+            <ellipse cx="1710" cy="204" rx="430" ry="66" opacity=".7"/>
+            <ellipse cx="840" cy="330" rx="520" ry="34" opacity=".46"/>
+            <ellipse cx="1400" cy="306" rx="360" ry="24" opacity=".4"/>
+            <ellipse cx="1700" cy="388" rx="300" ry="20" opacity=".34"/>
+          </g>
+          <g fill="#e8bb82" opacity=".24" filter="url(#tl-soft)">
+            <ellipse cx="700" cy="466" rx="430" ry="34"/>
+            <ellipse cx="1250" cy="542" rx="540" ry="36"/>
+            <ellipse cx="1690" cy="532" rx="300" ry="24"/>
+          </g>
+
+          <!-- far ridges -->
+          <path d="M0 664 L86 626 L168 644 L250 602 L330 630 L420 592 L500 620 L590 582 L660 616 L760 600 L860 634 L960 612 L1040 638 L1140 610 L1230 632 L1330 602 L1440 626 L1540 596 L1640 620 L1740 586 L1830 610 L1920 582 L1920 900 L0 900 Z" fill="#3b2d20" opacity=".86"/>
+          <path d="M0 716 L120 678 L220 704 L330 664 L440 698 L560 662 L680 692 L800 674 L900 702 L1010 676 L1120 704 L1240 678 L1360 700 L1480 668 L1600 696 L1720 666 L1830 692 L1920 668 L1920 900 L0 900 Z" fill="#281f17" opacity=".94"/>
+
+          <!-- burning village smoke -->
+          <g fill="#14110e" opacity=".52" filter="url(#tl-soft)">
+            <ellipse cx="812" cy="614" rx="70" ry="150"/><ellipse cx="790" cy="488" rx="112" ry="82"/><ellipse cx="748" cy="420" rx="92" ry="46"/>
+            <ellipse cx="1660" cy="628" rx="58" ry="118"/><ellipse cx="1692" cy="524" rx="94" ry="64"/>
+          </g>
+          <g fill="#ffb568" opacity=".5" filter="url(#tl-soft2)">
+            <ellipse cx="846" cy="716" rx="30" ry="9"/><ellipse cx="1628" cy="722" rx="24" ry="8"/>
+          </g>
+
+          <!-- ruined rooftops, left of the church -->
+          <g fill="#1b1510">
+            <path d="M760 782 L760 706 L800 706 L800 678 L846 678 L846 716 L898 716 L898 690 L934 664 L968 690 L968 720 L1016 720 L1016 782 Z"/>
+            <path d="M912 782 L912 738 L962 702 L1010 732 L1010 782 Z" opacity=".82"/>
+          </g>
+          <g fill="#efb26c" opacity=".3">
+            <rect x="776" y="724" width="13" height="20"/><rect x="816" y="692" width="12" height="18"/><rect x="868" y="734" width="11" height="17"/><rect x="930" y="742" width="12" height="20"/>
+          </g>
+
+          <!-- utility poles + sagging wires -->
+          <g stroke="#15110d" fill="none" stroke-linecap="round">
+            <path d="M934 782 L934 596 M906 612 L962 612 M912 630 L956 630" stroke-width="5"/>
+            <path d="M1752 782 L1752 560 M1718 580 L1786 580 M1726 602 L1778 602" stroke-width="6"/>
+            <path d="M934 606 Q1210 676 1436 590 Q1560 552 1752 574" stroke-width="1.6" opacity=".8"/>
+            <path d="M934 618 Q1200 700 1436 612 Q1570 582 1752 592" stroke-width="1.3" opacity=".65"/>
+            <path d="M934 630 Q1208 726 1436 640 Q1580 604 1752 610" stroke-width="1.1" opacity=".5"/>
+            <path d="M1752 580 Q1836 590 1920 574" stroke-width="1.6" opacity=".8"/>
+          </g>
+
+          <!-- church: nave, tower, spire and cross -->
+          <g>
+            <path d="M1002 782 L1002 676 L1080 598 L1236 598 L1236 782 Z" fill="url(#tl-tower)"/>
+            <path d="M1002 676 L1080 598 L1092 600 L1016 682 Z" fill="#d19a5c" opacity=".25"/>
+            <path d="M1002 700 L1100 632 L1236 632 L1236 638 L1102 638 L1002 708 Z" fill="#0a0807" opacity=".7"/>
+            <!-- ragged roof timbers -->
+            <path d="M1012 672 L1052 642 M1026 684 L1062 656 M1040 696 L1078 668" stroke="#0c0a08" stroke-width="5" fill="none" opacity=".8"/>
+            <!-- tower -->
+            <path d="M1226 782 L1226 446 L1250 424 L1250 380 L1290 276 L1332 380 L1332 424 L1356 446 L1356 782 Z" fill="url(#tl-tower)"/>
+            <path d="M1356 782 L1356 446 L1340 430 L1340 782 Z" fill="#e0a668" opacity=".22"/>
+            <path d="M1290 276 L1332 380 L1318 380 Z" fill="#e9b87d" opacity=".26"/>
+            <!-- belfry arches -->
+            <path d="M1252 486 L1252 452 Q1264 432 1276 452 L1276 486 Z" fill="#e2a45e" opacity=".46"/>
+            <path d="M1304 486 L1304 452 Q1316 432 1328 452 L1328 486 Z" fill="#e2a45e" opacity=".4"/>
+            <!-- clock -->
+            <circle cx="1290" cy="556" r="31" fill="#0d0b08" opacity=".65"/>
+            <circle cx="1290" cy="556" r="27" fill="none" stroke="#d7b075" stroke-width="3.4" opacity=".64"/>
+            <path d="M1290 534 L1290 556 L1306 564" fill="none" stroke="#e7c590" stroke-width="3" stroke-linecap="round" opacity=".78"/>
+            <circle cx="1290" cy="556" r="2.6" fill="#e7c590" opacity=".82"/>
+            <!-- masonry hints -->
+            <g stroke="#d8b27f" stroke-width="1" opacity=".12">
+              <path d="M1232 518 H1350 M1232 600 H1350 M1232 652 H1350 M1232 712 H1350 M1026 660 H1226 M1026 710 H1226 M1026 750 H1226 M1250 416 H1332 M1258 372 H1322"/>
+            </g>
+            <!-- lower doorway -->
+            <path d="M1268 782 L1268 720 Q1290 694 1312 720 L1312 782 Z" fill="#070605" opacity=".92"/>
+            <!-- nave arched windows -->
+            <g fill="#f2b66e" opacity=".42">
+              <path d="M1038 720 L1038 674 Q1051 650 1064 674 L1064 720 Z"/>
+              <path d="M1086 720 L1086 674 Q1099 650 1112 674 L1112 720 Z"/>
+              <path d="M1134 720 L1134 674 Q1147 650 1160 674 L1160 720 Z"/>
+              <path d="M1182 720 L1182 674 Q1195 650 1208 674 L1208 720 Z" opacity=".7"/>
+            </g>
+            <path d="M1290 276 L1290 218 M1262 238 L1318 238" fill="none" stroke="#0d0b08" stroke-width="7" stroke-linecap="square"/>
+            <path d="M1290 276 L1290 218 M1262 238 L1318 238" fill="none" stroke="#d8b279" stroke-width="1.4" opacity=".34"/>
+          </g>
+
+          <!-- ruined facade, right of the church -->
+          <g fill="#1a140f">
+            <path d="M1404 782 L1404 700 L1440 700 L1440 668 L1494 668 L1494 706 L1536 706 L1536 648 L1556 626 L1592 654 L1592 700 L1632 700 L1632 686 L1684 686 L1684 722 L1728 722 L1728 782 Z"/>
+          </g>
+          <g fill="#eab070" opacity=".3">
+            <rect x="1420" y="722" width="12" height="20"/><rect x="1462" y="688" width="12" height="20"/><rect x="1570" y="676" width="12" height="22"/><rect x="1648" y="704" width="11" height="18"/>
+          </g>
+
+          <!-- ground + road toward the ridge -->
+          <rect x="0" y="782" width="1920" height="298" fill="url(#tl-ground)"/>
+          <path d="M0 782 H1920 V800 H0 Z" fill="#d59b5e" opacity=".16"/>
+          <path d="M1188 782 L1412 782 L1836 1080 L712 1080 Z" fill="#231b13" opacity=".72"/>
+          <path d="M1272 782 L1340 782 L1612 1080 L1040 1080 Z" fill="#c08d56" opacity=".1"/>
+          <!-- advancing infantry silhouettes at the ridge -->
+          <g fill="#0c0a08">
+            <g transform="translate(1128 782)">
+              <circle cx="0" cy="-30" r="5.4"/><path d="M-6 -25 L6 -25 L8 -8 L-8 -8 Z"/><path d="M-5 -8 L-8 0 M5 -8 L8 0" stroke="#0c0a08" stroke-width="3.4"/><path d="M-9 -20 L15 -27" stroke="#0c0a08" stroke-width="2.2"/>
+            </g>
+            <g transform="translate(1186 782)">
+              <circle cx="0" cy="-31" r="5.4"/><path d="M-6 -26 L6 -26 L7 -8 L-7 -8 Z"/><path d="M-4 -8 L-7 0 M4 -8 L8 0" stroke="#0c0a08" stroke-width="3.4"/><path d="M-8 -21 L14 -29" stroke="#0c0a08" stroke-width="2.2"/>
+            </g>
+            <g transform="translate(1548 786)">
+              <circle cx="0" cy="-32" r="5.6"/><path d="M-6 -27 L6 -27 L8 -8 L-8 -8 Z"/><path d="M-5 -8 L-9 0 M5 -8 L8 0" stroke="#0c0a08" stroke-width="3.4"/><path d="M-9 -20 L16 -28" stroke="#0c0a08" stroke-width="2.4"/>
+            </g>
+          </g>
+          <!-- foreground rubble & barbed wire -->
+          <g fill="#0a0807">
+            <path d="M0 958 L90 934 L160 952 L238 926 L330 948 L410 930 L500 962 L590 946 L690 976 L780 960 L860 998 L960 982 L1060 1014 L1150 1000 L1240 1036 L1360 1022 L1470 1054 L1600 1040 L1730 1068 L1850 1052 L1920 1070 L1920 1080 L0 1080 Z" opacity=".92"/>
+          </g>
+          <g stroke="#0b0908" fill="none" stroke-linecap="round" opacity=".9">
+            <path d="M1508 918 L1636 900 M1516 940 L1640 918 M1508 962 L1638 938" stroke-width="2.4"/>
+            <path d="M1540 872 L1540 980 M1596 864 L1596 978 M1652 870 L1652 986" stroke-width="5"/>
+            <path d="M1508 918 L1636 900 M1516 940 L1640 918 M1508 962 L1638 938" stroke-width="2.4" stroke-dasharray="1 12" stroke="#c9a16a" opacity=".5"/>
+          </g>
+
+          <!-- atmospheric grade -->
+          <rect width="1920" height="1080" fill="url(#tl-leftfade)"/>
+          <rect width="1920" height="1080" fill="url(#tl-bottomfade)"/>
+          <rect width="1920" height="1080" fill="url(#tl-vig)"/>
+        </svg>
+
+        <div class="menu-grade" aria-hidden="true"></div>
+        <div class="menu-frame" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i></div>
+        <div class="menu-ghost-year" aria-hidden="true">1944</div>
+
+        <header class="menu-top">
+          <div class="menu-brand">
+            <svg class="star" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2l2.7 6.3 6.8.6-5.2 4.5 1.6 6.6L12 16.6 6.1 20l1.6-6.6L2.5 8.9l6.8-.6z"/></svg>
+            <b>TRENCHLINE</b><span>// FIELD DOSSIER 02</span>
+          </div>
+          <div class="menu-top-right">
+            <span>OP. IRONVEIL</span><i></i><span>26 OCT 1944</span><i></i><span>VELA PASS</span>
+          </div>
+        </header>
+
+        <div class="menu-main">
+          <div class="menu-kicker"><i></i>OPERATION IRONVEIL<span>·</span>1944<span>·</span>VELA PASS<em>2 SECTION · DOG COMPANY</em></div>
+          <h1 class="menu-title" aria-label="TRENCHLINE"><span>TRENCH</span><span class="title-line2">LINE<i class="title-dia"></i></span></h1>
+          <p class="menu-tagline">守住山脊，守住底线。<span>HOLD THE RIDGE. HOLD THE LINE.</span></p>
+          <div class="menu-rule"><i></i><span>MISSION BRIEF / 任务简报</span><i></i></div>
+          <p class="menu-brief">
+            1944 年 10 月 26 日，韦拉山口。铁幕行动进入第三天——下村已经清空，但教堂山脊上的机枪仍在压制整条公路。带领 DOG COMPANY 二班穿过残垣，夺取山脊，并在增援抵达前守住十字路口。
+            <span>没有空中支援，没有退路。只有你和你的加兰德。</span>
+          </p>
+          <ul class="menu-objectives" aria-label="Mission objectives">
+            <li><b>01</b><span>清空下村</span><em>CLEAR THE LOWER VILLAGE</em></li>
+            <li><b>02</b><span>夺取教堂山脊</span><em>TAKE THE CHURCH RIDGE</em></li>
+            <li><b>03</b><span>坚守至增援抵达</span><em>HOLD UNTIL RELIEF ARRIVES</em></li>
+          </ul>
+          <div class="menu-actions">
+            <button type="button" class="btn btn-deploy" id="btn-deploy" aria-label="部署 DEPLOY">
+              <span class="btn-edge" aria-hidden="true"></span>
+              <span class="btn-body">
+                <span class="btn-kicker">BEGIN OPERATION</span>
+                <span class="btn-label">部署 <b>DEPLOY</b></span>
+              </span>
+              <span class="btn-arrow" aria-hidden="true">▸</span>
+            </button>
+            <div class="menu-note">
+              <span><i class="note-dot"></i>代码生成的浏览器 FPS 原型 v0.1</span>
+              <span>点击部署后锁定鼠标 · 建议全屏游玩</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="menu-manual" aria-label="Controls">
+          <span class="tape tape-manual"></span>
+          <div class="manual-head">
+            <div>
+              <span class="manual-kicker">FIELD MANUAL // 01</span>
+              <h2>操作说明 <em>CONTROLS</em></h2>
+            </div>
+            <span class="manual-stamp">READ BEFORE ACTION</span>
+          </div>
+          <div class="key-grid">
+            <div class="key-item"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="key-txt">移动<em>MOVE</em></span></div>
+            <div class="key-item"><span class="keys"><kbd class="wide">MOUSE</kbd></span><span class="key-txt">瞄准<em>LOOK</em></span></div>
+            <div class="key-item"><span class="keys"><kbd class="wide">LMB</kbd></span><span class="key-txt">射击<em>FIRE</em></span></div>
+            <div class="key-item"><span class="keys"><kbd class="wide">RMB</kbd></span><span class="key-txt">机瞄<em>AIM SIGHTS</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>R</kbd></span><span class="key-txt">装填<em>RELOAD</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>SHIFT</kbd></span><span class="key-txt">冲刺<em>SPRINT</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>C</kbd></span><span class="key-txt">蹲伏<em>CROUCH</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>Q</kbd></span><span class="key-txt">绷带<em>BANDAGE</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>M</kbd></span><span class="key-txt">静音<em>MUTE</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>ESC</kbd></span><span class="key-txt">暂停<em>PAUSE</em></span></div>
+          </div>
+          <div class="manual-foot">
+            <span><i class="net-dot"></i>2 SECTION · DOG COMPANY</span>
+            <span>GRID 14-K · 06:42 HRS</span>
+          </div>
+        </aside>
+
+        <span class="menu-stamp" aria-hidden="true">CLASSIFIED <i>·</i> 绝密 <small>EYES ONLY</small></span>
+
+        <footer class="menu-foot">
+          <span><b>DOG COMPANY</b> · 2 SECTION · 4 MEN</span>
+          <span class="foot-mid">TRENCHLINE // OPERATION IRONVEIL <i>·</i> 26 OCT 1944</span>
+          <span>VELA PASS <i>·</i> GRID 14-K</span>
+        </footer>
+      </section>
+
+      <!-- ############################## PAUSE SCREEN ############################## -->
+      <section class="screen screen-pause" id="screen-pause" aria-label="Paused">
+        <div class="pause-vignette" aria-hidden="true"></div>
+        <div class="pause-card">
+          <span class="corner c1" aria-hidden="true"></span><span class="corner c2" aria-hidden="true"></span>
+          <span class="corner c3" aria-hidden="true"></span><span class="corner c4" aria-hidden="true"></span>
+          <div class="result-kicker"><i></i>OPERATION IRONVEIL // HOLDING PATTERN<span>26 OCT 1944 · VELA PASS</span></div>
+          <div class="pause-symbol" aria-hidden="true"><i></i><i></i></div>
+          <h2 class="result-title pause-title">PAUSED</h2>
+          <div class="result-cn">战斗暂停</div>
+          <p class="result-sub">行动仍在继续。喘口气，检查弹药，然后回到山脊。</p>
+          <div class="result-rule"><i></i><span>QUICK REFERENCE / 快速参考</span><i></i></div>
+          <div class="pause-keys">
+            <span><kbd>W A S D</kbd>移动</span><span><kbd>R</kbd>装填</span><span><kbd>Q</kbd>绷带</span><span><kbd>M</kbd>静音</span><span><kbd>ESC</kbd>继续</span>
+          </div>
+          <div class="result-actions">
+            <button type="button" class="btn btn-primary" id="btn-resume" aria-label="继续战斗 RESUME">
+              <span class="btn-edge" aria-hidden="true"></span>
+              <span class="btn-body"><span class="btn-kicker">RETURN TO THE LINE</span><span class="btn-label">继续战斗 <b>RESUME</b></span></span>
+              <span class="btn-arrow" aria-hidden="true">▸</span>
+            </button>
+          </div>
+          <div class="result-tip"><kbd>ESC</kbd> 也可以返回战斗 · 鼠标将重新锁定</div>
+          <div class="pause-stamp" aria-hidden="true">HOLDING <i>·</i> 待命</div>
+        </div>
+      </section>
+
+      <!-- ############################## DEAD SCREEN ############################## -->
+      <section class="screen screen-dead" id="screen-dead" aria-label="Killed in action">
+        <div class="dead-bg" aria-hidden="true"></div>
+        <div class="result-card dead-card">
+          <span class="corner c1" aria-hidden="true"></span><span class="corner c2" aria-hidden="true"></span>
+          <span class="corner c3" aria-hidden="true"></span><span class="corner c4" aria-hidden="true"></span>
+          <div class="result-kicker danger"><i></i>CASUALTY REPORT // 06:42 HRS<span>26 OCT 1944 · VELA PASS</span></div>
+          <div class="dead-stamp" aria-hidden="true">K.I.A.</div>
+          <div class="result-emblem dead-emblem" aria-hidden="true">
+            <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" stroke-width=".8" opacity=".5"/><path d="M60 26v68M26 60h68" stroke="currentColor" stroke-width="1.3" opacity=".55"/><path d="M60 40l6.3 14.7 15.7 1.3-12 10.3 3.7 15.6L60 73.2 46.3 81.9 50 66.3l-12-10.3 15.7-1.3z" fill="currentColor"/></svg>
+          </div>
+          <h2 class="result-title dead-title">KILLED IN ACTION</h2>
+          <div class="result-cn">你倒下了</div>
+          <p class="result-sub">韦拉山口仍在前方。DOG COMPANY 需要你重新站起来。</p>
+          <div class="stats-grid" id="stats-dead" data-stats="dead" aria-label="Casualty statistics">
+            <div class="stat"><span class="stat-label">KILLS<em>击杀</em></span><b class="stat-value" data-stat="kills">—</b></div>
+            <div class="stat"><span class="stat-label">SCORE<em>战功</em></span><b class="stat-value" data-stat="score">—</b></div>
+            <div class="stat"><span class="stat-label">ACCURACY<em>命中率</em></span><b class="stat-value" data-stat="accuracy">—</b></div>
+            <div class="stat"><span class="stat-label">TIME IN FIELD<em>用时</em></span><b class="stat-value" data-stat="elapsed">—</b></div>
+            <div class="stat"><span class="stat-label">HEADSHOTS<em>爆头</em></span><b class="stat-value" data-stat="headshots">—</b></div>
+          </div>
+          <div class="result-actions">
+            <button type="button" class="btn btn-primary btn-danger" id="btn-restart-dead" aria-label="再次部署 REDEPLOY">
+              <span class="btn-edge" aria-hidden="true"></span>
+              <span class="btn-body"><span class="btn-kicker">BACK TO THE LINE</span><span class="btn-label">再次部署 <b>REDEPLOY</b></span></span>
+              <span class="btn-arrow" aria-hidden="true">▸</span>
+            </button>
+          </div>
+          <div class="result-tip">所有进度将重置 · 重新空降下村</div>
+        </div>
+      </section>
+
+      <!-- ############################## VICTORY SCREEN ############################## -->
+      <section class="screen screen-victory" id="screen-victory" aria-label="Victory">
+        <div class="victory-bg" aria-hidden="true"></div>
+        <div class="victory-rays" aria-hidden="true"></div>
+        <div class="result-card victory-card">
+          <span class="corner c1" aria-hidden="true"></span><span class="corner c2" aria-hidden="true"></span>
+          <span class="corner c3" aria-hidden="true"></span><span class="corner c4" aria-hidden="true"></span>
+          <div class="result-kicker"><i></i>AFTER ACTION REPORT // OPERATION IRONVEIL<span>26 OCT 1944 · 18:42 HRS</span></div>
+          <div class="result-emblem victory-emblem" aria-hidden="true">
+            <svg viewBox="0 0 140 140">
+              <circle cx="70" cy="70" r="58" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="70" cy="70" r="50" fill="none" stroke="currentColor" stroke-width=".8" opacity=".55" stroke-dasharray="2 5"/>
+              <path d="M70 26l11.2 27.7 29.8 2.6-22.6 19.6 6.9 29.2L70 89.2 44.7 105.1l6.9-29.2L29 56.3l29.8-2.6z" fill="currentColor"/>
+              <path d="M24 110l12-12M116 110l-12-12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M48 126h44" stroke="currentColor" stroke-width="1.4" opacity=".65"/>
+            </svg>
+          </div>
+          <h2 class="result-title victory-title">CROSSROADS SECURED</h2>
+          <div class="result-cn">山脊已守住</div>
+          <p class="result-sub">增援抵达。韦拉山口重新回到盟军手中——干得漂亮，MILLER 中士。</p>
+          <div class="stats-grid" id="stats-victory" data-stats="victory" aria-label="Mission statistics">
+            <div class="stat"><span class="stat-label">KILLS<em>击杀</em></span><b class="stat-value" data-stat="kills">—</b></div>
+            <div class="stat"><span class="stat-label">SCORE<em>战功</em></span><b class="stat-value" data-stat="score">—</b></div>
+            <div class="stat"><span class="stat-label">ACCURACY<em>命中率</em></span><b class="stat-value" data-stat="accuracy">—</b></div>
+            <div class="stat"><span class="stat-label">TIME IN FIELD<em>用时</em></span><b class="stat-value" data-stat="elapsed">—</b></div>
+            <div class="stat"><span class="stat-label">HEADSHOTS<em>爆头</em></span><b class="stat-value" data-stat="headshots">—</b></div>
+          </div>
+          <div class="result-actions">
+            <button type="button" class="btn btn-primary btn-gold" id="btn-restart-victory" aria-label="再次部署 REDEPLOY">
+              <span class="btn-edge" aria-hidden="true"></span>
+              <span class="btn-body"><span class="btn-kicker">ONE MORE RUN</span><span class="btn-label">再次部署 <b>REDEPLOY</b></span></span>
+              <span class="btn-arrow" aria-hidden="true">▸</span>
+            </button>
+          </div>
+          <div class="result-tip">山脊不会自己守住。再来一次？</div>
+          <div class="victory-stamp" aria-hidden="true">MISSION <i>·</i> COMPLETE</div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<script>/*__SCRIPT__*/</script>
+</body>
+</html>

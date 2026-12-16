@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TRENCHLINE — FPS UI Concept</title>
+<style>
+  :root { --bone:#f2e8d2; --sand:#c7b083; --dim:#9d9179; --olive:#9ca37c; --ink:#14130f; --red:#e06143; --amber:#efb765; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #11100d; }
+  body { font-family: "Bahnschrift Condensed", "Bahnschrift", sans-serif; color: var(--bone); }
+  #scene { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; }
+  .hud { position: absolute; inset: 0; width: 1920px; height: 1080px; pointer-events: none; text-transform: uppercase; }
+  .mono { font-family: "Cascadia Mono", "Courier New", monospace; }
+  .serif { font-family: Georgia, serif; text-transform: none; }
+  .panel { position: absolute; background: linear-gradient(135deg, rgba(23,22,17,.86), rgba(18,17,14,.62)); border: 1px solid rgba(214,192,148,.25); box-shadow: 0 20px 60px rgba(0,0,0,.35), inset 0 0 40px rgba(143,121,82,.06); backdrop-filter: blur(8px); }
+  .panel::after { content: ""; position: absolute; inset: 5px; border: 1px solid rgba(239,226,201,.055); pointer-events: none; }
+  .cut { clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px)); }
+  .tape { position: absolute; width: 62px; height: 17px; background: rgba(210,187,140,.22); box-shadow: inset 0 0 0 1px rgba(232,216,182,.1); }
+
+  /* mission */
+  .mission { left: 46px; top: 38px; width: 466px; height: 268px; padding: 21px 25px 18px 29px; }
+  .mission::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, var(--amber), #a47f4a 48%, rgba(160,129,82,.12)); }
+  .mission .kicker { display: flex; align-items: center; gap: 10px; font: 600 11px "Cascadia Mono", monospace; color: #c9b791; letter-spacing: .12em; }
+  .mission .kicker i { display: inline-block; width: 18px; height: 1px; background: #d3b070; }
+  .mission .kicker span:last-child { margin-left: auto; color: #9c8f76; letter-spacing: .08em; }
+  .mission h1 { margin: 12px 0 3px; font-size: 43px; line-height: .93; letter-spacing: .035em; font-weight: 700; color: #f6edda; text-shadow: 0 2px 0 rgba(0,0,0,.55); }
+  .mission .sub { font-family: Georgia, serif; font-style: italic; font-size: 15px; color: #d2bd96; letter-spacing: .02em; }
+  .objectives { margin-top: 16px; border-top: 1px solid rgba(216,194,149,.19); padding-top: 11px; display: grid; gap: 7px; }
+  .objective-row { display: flex; align-items: center; gap: 10px; height: 25px; font-size: 16px; letter-spacing: .07em; color: #c8bda6; }
+  .objective-row .box { width: 16px; height: 16px; flex: 0 0 16px; border: 1px solid rgba(219,198,154,.42); display: grid; place-items: center; font: 600 9px "Cascadia Mono", monospace; color: #17150f; }
+  .objective-row em { margin-left: auto; font: 500 9px "Cascadia Mono", monospace; font-style: normal; letter-spacing: .08em; color: #91846f; }
+  .objective-row.done { color: #8f927c; text-decoration: line-through; text-decoration-color: rgba(143,146,124,.55); }
+  .objective-row.done .box { background: #969d7c; border-color: #969d7c; }
+  .objective-row.active { color: #fff3dc; font-weight: 600; }
+  .objective-row.active .box { border-color: var(--amber); color: var(--amber); background: rgba(239,183,101,.09); box-shadow: 0 0 12px rgba(239,183,101,.18); }
+  .objective-row.active em { color: var(--amber); }
+  .mission .stamp { position: absolute; right: 24px; top: 22px; font: 600 10px "Cascadia Mono", monospace; letter-spacing: .08em; color: #d4a568; border: 1px solid rgba(212,165,104,.55); padding: 4px 7px 3px; transform: rotate(2.5deg); background: rgba(40,28,17,.45); }
+  .mission .tape { right: 54px; top: -7px; transform: rotate(-3deg); }
+
+  /* compass */
+  .compass { position: absolute; left: 602px; top: 20px; width: 716px; height: 112px; text-align: center; filter: drop-shadow(0 2px 4px rgba(0,0,0,.7)); }
+  .compass .shade { position: absolute; left: 0; right: 0; top: 0; height: 94px; background: linear-gradient(180deg, rgba(18,16,12,.7), rgba(18,16,12,.26) 54%, transparent); clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 100%, 0 100%); }
+  .compass .labels { position: absolute; left: 28px; right: 28px; top: 10px; height: 23px; }
+  .compass .labels span { position: absolute; top: 0; transform: translateX(-50%); font-size: 16px; font-weight: 600; letter-spacing: .13em; color: #d3c7b0; }
+  .compass .labels span.small { font-size: 11px; color: #a69b86; top: 3px; }
+  .compass .labels span.center { color: #ffe3a7; }
+  .compass .ticks { position: absolute; left: 24px; right: 24px; top: 36px; height: 20px; background: repeating-linear-gradient(90deg, rgba(225,211,184,.6) 0 1px, transparent 1px 8px); -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+  .compass .ticks.big { top: 34px; height: 25px; background: repeating-linear-gradient(90deg, rgba(240,229,206,.9) 0 2px, transparent 2px 72px); -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+  .compass .heading { position: absolute; left: 50%; top: 65px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 4px 13px 3px; background: rgba(18,16,12,.86); border-top: 2px solid var(--amber); border-bottom: 1px solid rgba(226,202,158,.28); white-space: nowrap; }
+  .compass .heading::before { content: ""; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid var(--amber); }
+  .compass .heading b { color: var(--amber); font-size: 25px; line-height: 1; letter-spacing: .08em; }
+  .compass .heading span { font: 600 20px "Cascadia Mono", monospace; letter-spacing: .03em; color: #fff1d5; }
+  .compass .location { position: absolute; left: 0; right: 0; top: 99px; font: 500 10px "Cascadia Mono", monospace; letter-spacing: .15em; color: #d6c8ad; text-shadow: 0 1px 3px #000; }
+  .compass .location b { color: #f0ba6d; font-weight: 500; }
+
+  /* roster */
+  .roster { right: 46px; top: 38px; width: 322px; height: 258px; padding: 17px 18px 15px; }
+  .roster-head { display: flex; align-items: center; gap: 9px; padding-bottom: 10px; border-bottom: 1px solid rgba(219,194,148,.18); font-size: 16px; font-weight: 700; letter-spacing: .13em; color: #f2e6cd; }
+  .roster-head svg { width: 21px; height: 21px; fill: none; stroke: var(--amber); stroke-width: 1.5; }
+  .roster-head em { margin-left: auto; font: 500 10px "Cascadia Mono", monospace; font-style: normal; color: #a99a7f; letter-spacing: .06em; }
+  .radio { display: flex; justify-content: space-between; align-items: center; padding: 9px 0 5px; font: 500 10px "Cascadia Mono", monospace; color: #9d937f; letter-spacing: .06em; }
+  .radio .on { color: #b9c599; } .radio .on::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #b7cb88; margin-right: 6px; box-shadow: 0 0 8px rgba(183,203,136,.65); }
+  .soldier { display: flex; align-items: center; gap: 9px; height: 39px; padding: 0 6px 0 8px; margin: 2px -7px 0; border-left: 2px solid transparent; }
+  .soldier.me { background: linear-gradient(90deg, rgba(239,183,101,.15), transparent); border-left-color: var(--amber); }
+  .soldier .name { width: 132px; font-size: 15px; font-weight: 600; letter-spacing: .09em; color: #e8dac0; }
+  .soldier .name small { display: block; margin-top: -3px; font: 500 8px "Cascadia Mono", monospace; color: #8f8676; letter-spacing: .08em; }
+  .soldier .mini { flex: 1; height: 4px; background: rgba(196,179,142,.17); }
+  .soldier .mini i { display: block; height: 100%; background: #b8bd95; }
+  .soldier.hurt .mini i { background: var(--amber); } .soldier.down .mini i { background: var(--red); }
+  .soldier .num { width: 27px; text-align: right; font: 600 12px "Cascadia Mono", monospace; color: #d9c9aa; }
+  .soldier.down .name { color: #b78771; text-decoration: line-through; } .soldier.down .num { color: var(--red); }
+
+  /* health */
+  .health { left: 46px; bottom: 36px; width: 400px; height: 175px; padding: 16px 19px 14px 22px; }
+  .health .topline { display: flex; justify-content: space-between; align-items: center; font: 600 11px "Cascadia Mono", monospace; letter-spacing: .1em; color: #b9ab91; }
+  .health .state { color: #c4cf9d; } .health .state::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #bdcc8e; margin-right: 6px; box-shadow: 0 0 8px rgba(189,204,142,.5); }
+  .health .main { display: flex; align-items: center; gap: 16px; margin-top: 5px; }
+  .health .num { display: flex; align-items: baseline; gap: 4px; width: 130px; }
+  .health .num strong { font-size: 76px; font-weight: 600; letter-spacing: -.02em; line-height: .95; color: #f8eedb; text-shadow: 0 3px 0 rgba(0,0,0,.45); font-variant-numeric: tabular-nums; }
+  .health .num span { font: 600 20px "Cascadia Mono", monospace; color: #9d917b; }
+  .health .detail { flex: 1; }
+  .health .condition { font-size: 15px; font-weight: 600; letter-spacing: .1em; color: #e6caa0; }
+  .health .bar { display: flex; gap: 3px; height: 13px; margin-top: 7px; }
+  .health .bar i { flex: 1; height: 100%; background: rgba(208,189,149,.15); transform: skewX(-17deg); }
+  .health .bar i.on { background: linear-gradient(180deg, #e1d5ac, #9ca37d); }
+  .health .bar i.low { background: linear-gradient(180deg, #efc17b, #b47142); }
+  .health .legend { display: flex; justify-content: space-between; margin-top: 7px; font: 500 9px "Cascadia Mono", monospace; color: #8f8573; letter-spacing: .07em; }
+  .health .pulse { height: 20px; margin-top: 4px; opacity: .7; }
+  .health .gear { display: flex; gap: 20px; margin-top: 8px; padding-top: 9px; border-top: 1px solid rgba(218,194,148,.15); font: 500 10px "Cascadia Mono", monospace; color: #b3a68d; letter-spacing: .05em; }
+  .health .gear kbd { display: inline-grid; place-items: center; width: 18px; height: 16px; margin-right: 5px; border: 1px solid rgba(220,196,148,.35); font: 600 9px "Cascadia Mono", monospace; color: #e5c38b; }
+  .health .gear b { color: #e8d5b1; font-weight: 500; }
+
+  /* ammo */
+  .ammo { position: absolute; right: 46px; bottom: 36px; width: 382px; height: 178px; text-align: right; }
+  .ammo .box { position: absolute; inset: 0; background: linear-gradient(125deg, rgba(21,20,16,.42), rgba(20,18,14,.84)); border: 1px solid rgba(217,193,147,.27); clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px); backdrop-filter: blur(7px); }
+  .ammo .in { position: absolute; inset: 0; padding: 15px 20px 13px 22px; }
+  .ammo .head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 700; letter-spacing: .15em; color: #f2e5cc; }
+  .ammo .head em { font-style: normal; font: 600 10px "Cascadia Mono", monospace; color: #edbb70; border: 1px solid rgba(237,187,112,.45); padding: 3px 7px 2px; letter-spacing: .08em; }
+  .ammo .count { display: flex; justify-content: flex-end; align-items: baseline; gap: 10px; margin-top: 1px; }
+  .ammo .count strong { font-size: 78px; line-height: .95; font-weight: 600; letter-spacing: -.02em; color: #fbf1df; text-shadow: 0 3px 0 rgba(0,0,0,.46); font-variant-numeric: tabular-nums; }
+  .ammo .count > span { font-size: 28px; font-weight: 500; color: #b4a68e; }
+  .ammo .clip { display: flex; justify-content: flex-end; gap: 5px; margin-top: 5px; }
+  .ammo .clip i { width: 27px; height: 7px; background: rgba(221,198,151,.15); transform: skewX(-19deg); }
+  .ammo .clip i.on { background: linear-gradient(180deg, #f3d08f, #bd854a); box-shadow: 0 0 7px rgba(236,180,104,.25); }
+  .ammo .foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(218,194,148,.16); font: 500 10px "Cascadia Mono", monospace; color: #a2957e; letter-spacing: .06em; }
+  .ammo .foot b { color: #e9c283; font-weight: 500; } .ammo .foot .gren { color: #d6c6a9; }
+
+  /* enemy tag */
+  .target-tag { position: absolute; left: 980px; top: 438px; width: 248px; padding: 6px 10px 6px; transform: translateX(-50%); text-align: center; text-shadow: 0 2px 4px rgba(0,0,0,.95); background: linear-gradient(90deg, transparent, rgba(16,14,11,.72) 13%, rgba(16,14,11,.72) 87%, transparent); }
+  .target-name { display: flex; justify-content: center; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; letter-spacing: .15em; color: #fff3e0; }
+  .target-name .dia { width: 8px; height: 8px; background: var(--red); transform: rotate(45deg); box-shadow: 0 0 9px rgba(224,97,67,.9); }
+  .target-name span { font: 500 11px "Cascadia Mono", monospace; color: #f4c6b5; letter-spacing: .03em; }
+  .target-hp { height: 5px; margin-top: 6px; background: rgba(15,12,9,.85); border: 1px solid rgba(224,97,67,.5); transform: skewX(-15deg); overflow: hidden; }
+  .target-hp i { display: block; width: 46%; height: 100%; background: linear-gradient(90deg, #b94933, #ee7a56); box-shadow: 0 0 8px rgba(234,102,69,.55); }
+  .target-sub { margin-top: 4px; font: 500 10px "Cascadia Mono", monospace; color: #e4d2af; letter-spacing: .11em; }
+
+  /* reticle */
+  .reticle { position: absolute; left: 960px; top: 540px; width: 0; height: 0; filter: drop-shadow(0 1px 1px rgba(0,0,0,.9)); }
+  .reticle i { position: absolute; background: #f7ecd4; opacity: .96; }
+  .reticle .l { width: 12px; height: 1px; right: 10px; top: -.5px; } .reticle .r { width: 12px; height: 1px; left: 10px; top: -.5px; }
+  .reticle .t { width: 1px; height: 12px; left: -.5px; bottom: 10px; } .reticle .b { width: 1px; height: 12px; left: -.5px; top: 10px; }
+  .reticle .dot { width: 3px; height: 3px; border-radius: 50%; left: -1.5px; top: -1.5px; background: #ffe5bd; }
+  .reticle .hit { width: 28px; height: 2px; left: -14px; top: -1px; background: linear-gradient(90deg, transparent, #ff8c65 15%, #ffd49e 50%, #ff8c65 85%, transparent); box-shadow: 0 0 8px rgba(255,114,77,.8); }
+  .reticle .hit.a { transform: rotate(45deg); } .reticle .hit.b { transform: rotate(-45deg); }
+  .reticle .hit-ring { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border: 1px solid rgba(255,208,159,.34); border-radius: 50%; }
+
+  /* kill strip */
+  .report { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; width: 420px; padding: 10px 22px 9px; background: linear-gradient(90deg, transparent, rgba(17,15,12,.8) 17%, rgba(17,15,12,.8) 83%, transparent); }
+  .report .rule { display: flex; align-items: center; gap: 12px; width: 100%; font-size: 21px; font-weight: 700; letter-spacing: .22em; color: #f8eedb; }
+  .report .rule::before, .report .rule::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #d8b374); }
+  .report .rule::after { transform: scaleX(-1); }
+  .report .rule i { width: 7px; height: 7px; background: #e5b16a; transform: rotate(45deg); }
+  .report .meta { font: 500 10px "Cascadia Mono", monospace; color: #ddb987; letter-spacing: .14em; text-align: center; }
+  .report .meta span { color: #b8a07e; }
+
+  .fx { position: absolute; inset: 0; pointer-events: none; }
+  .vignette { background: radial-gradient(ellipse at 50% 48%, transparent 44%, rgba(15,12,8,.22) 74%, rgba(11,9,6,.74) 100%); }
+  .leak { background: radial-gradient(ellipse at 70% 30%, rgba(255,218,163,.13), transparent 40%), linear-gradient(180deg, rgba(255,228,181,.045), transparent 30%, transparent 65%, rgba(14,11,8,.14)); mix-blend-mode: screen; }
+  .scratches { background: repeating-linear-gradient(92deg, transparent 0 197px, rgba(255,243,216,.028) 198px 199px, transparent 200px 421px, rgba(255,243,216,.018) 422px 423px, transparent 424px 760px); opacity: .8; }
+</style>
+</head>
+<body>
+<canvas id="scene" width="1920" height="1080"></canvas>
+
+<div class="hud">
+  <section class="mission panel cut">
+    <span class="tape"></span>
+    <div class="kicker"><i></i><span>TRENCHLINE // OPERATION IRONVEIL</span><span>26 OCT 1944</span></div>
+    <span class="stamp">PHASE 02 / 03</span>
+    <h1>SECURE THE<br>CROSSROADS</h1>
+    <div class="sub">Take the church ridge before nightfall.</div>
+    <div class="objectives">
+      <div class="objective-row done"><span class="box">✓</span><span>Clear the lower village</span><em>COMPLETE</em></div>
+      <div class="objective-row active"><span class="box">02</span><span>Take the church ridge</span><em>ACTIVE · 38 M</em></div>
+      <div class="objective-row"><span class="box"></span><span>Hold until relief arrives</span><em>PENDING</em></div>
+    </div>
+  </section>
+
+  <div class="compass">
+    <div class="shade"></div>
+    <div class="labels">
+      <span class="small" style="left:3%">285</span><span style="left:12%">NW</span><span style="left:25%">N</span><span class="small" style="left:35%">020</span><span class="center" style="left:48%">NE</span><span class="small" style="left:59%">070</span><span style="left:69%">E</span><span style="left:84%">SE</span><span class="small" style="left:96%">135</span>
+    </div>
+    <div class="ticks"></div><div class="ticks big"></div>
+    <div class="heading"><b>NE</b><span>048°</span></div>
+    <div class="location"><b>▼</b> VELA PASS · CHURCH RIDGE · GRID 14-K</div>
+  </div>
+
+  <aside class="roster panel cut">
+    <div class="roster-head">
+      <svg viewBox="0 0 24 24"><path d="M12 2l2.7 6.3 6.8.6-5.2 4.5 1.6 6.6L12 16.6 6.1 20l1.6-6.6L2.5 8.9l6.8-.6z"/></svg>
+      <span>DOG COMPANY</span><em>2 SECTION · 4 MEN</em>
+    </div>
+    <div class="radio"><span class="on">RADIO NET · CH 03</span><span>RANGE 18 M</span></div>
+    <div class="soldier me"><div class="name">SGT. MILLER <small>YOU · ASSAULT</small></div><div class="mini"><i style="width:72%"></i></div><span class="num">72</span></div>
+    <div class="soldier"><div class="name">PVT. DUVAL <small>RIFLEMAN</small></div><div class="mini"><i style="width:61%"></i></div><span class="num">61</span></div>
+    <div class="soldier"><div class="name">CPL. OKORO <small>SUPPORT</small></div><div class="mini"><i style="width:89%"></i></div><span class="num">89</span></div>
+    <div class="soldier hurt"><div class="name">PVT. WEBB <small>MEDIC</small></div><div class="mini"><i style="width:38%"></i></div><span class="num">38</span></div>
+  </aside>
+
+  <section class="health panel cut">
+    <div class="topline"><span>FIELD CONDITION / STABLE</span><span class="state">EVAC NOT REQUIRED</span></div>
+    <div class="main">
+      <div class="num"><strong>72</strong><span>/100</span></div>
+      <div class="detail">
+        <div class="condition">WOUNDED · MOBILE</div>
+        <div class="bar"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="low"></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="legend"><span>HEALTH 72 / 100</span><span>PULSE 104 BPM</span></div>
+      </div>
+    </div>
+    <svg class="pulse" viewBox="0 0 358 20" preserveAspectRatio="none"><polyline points="0,12 82,12 92,10 99,14 108,5 116,17 124,11 142,11 151,12 160,9 172,12 358,12" fill="none" stroke="#c1bd99" stroke-width="1.3"/></svg>
+    <div class="gear"><span><kbd>4</kbd>BANDAGE <b>×2</b></span><span><kbd>5</kbd>MORPHINE <b>×1</b></span><span style="margin-left:auto;color:#dbb47b">IN COMBAT</span></div>
+  </section>
+
+  <section class="ammo">
+    <div class="box"></div>
+    <div class="in">
+      <div class="head"><span>M1 GARAND</span><em>SEMI</em></div>
+      <div class="count"><strong>06</strong><span>/ 48</span></div>
+      <div class="clip"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+      <div class="foot"><span class="gren">FRAG <b>×1</b></span><span>.30-06 SPRINGFIELD · <b>RELOAD [R]</b></span></div>
+    </div>
+  </section>
+
+  <div class="target-tag">
+    <div class="target-name"><i class="dia"></i>ENEMY INFANTRY <span>38 M</span></div>
+    <div class="target-hp"><i></i></div>
+    <div class="target-sub">RIFLEMAN · MOVING</div>
+  </div>
+
+  <div class="reticle">
+    <span class="hit-ring"></span><i class="l"></i><i class="r"></i><i class="t"></i><i class="b"></i><i class="dot"></i><i class="hit a"></i><i class="hit b"></i>
+  </div>
+
+  <div class="report">
+    <div class="rule"><i></i><span>ENEMY NEUTRALIZED</span><i></i></div>
+    <div class="meta">M1 GARAND <span>·</span> 62 M <span>·</span> +100 REQ</div>
+  </div>
+
+  <div class="fx leak"></div>
+  <div class="fx scratches"></div>
+  <div class="fx vignette"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const canvas = document.getElementById('scene'), g = canvas.getContext('2d');
+  const W = 1920, H = 1080, TAU = Math.PI * 2;
+  let seed = 19441026;
+  function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+  function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+  function poly(points, fill, stroke, lw) {
+    g.beginPath(); points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw || 1; g.stroke(); }
+  }
+  function line(x1, y1, x2, y2, color, lw) { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = color; g.lineWidth = lw || 1; g.stroke(); }
+  function circle(x, y, r, fill, stroke, lw) { g.beginPath(); g.arc(x, y, r, 0, TAU); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw || 1; g.stroke(); } }
+  function T(text, x, y, font, color, align) { g.font = font; g.fillStyle = color; g.textAlign = align || 'left'; g.textBaseline = 'alphabetic'; g.fillText(text, x, y); }
+  function soft(x, y, rx, ry, color, blur) { g.save(); g.filter = 'blur(' + (blur || 20) + 'px)'; g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill(); g.restore(); }
+  function vgrad(y0, y1, stops) { const lg = g.createLinearGradient(0, y0, 0, y1); stops.forEach(s => lg.addColorStop(s[0], s[1])); return lg; }
+  function dgrad(x0, y0, x1, y1, stops) { const lg = g.createLinearGradient(x0, y0, x1, y1); stops.forEach(s => lg.addColorStop(s[0], s[1])); return lg; }
+
+  // ================= SKY & ATMOSPHERE =================
+  let sky = g.createLinearGradient(0, 0, 0, 640);
+  sky.addColorStop(0, '#686e6e'); sky.addColorStop(.26, '#96958a'); sky.addColorStop(.55, '#c6b89b'); sky.addColorStop(.78, '#e1c89f'); sky.addColorStop(1, '#d6b98f');
+  g.fillStyle = sky; g.fillRect(0, 0, W, 660);
+
+  // sun & sky bloom
+  let glow = g.createRadialGradient(1270, 334, 10, 1270, 334, 490);
+  glow.addColorStop(0, 'rgba(255,239,194,.8)'); glow.addColorStop(.15, 'rgba(255,218,157,.46)'); glow.addColorStop(.48, 'rgba(230,177,116,.16)'); glow.addColorStop(1, 'rgba(200,150,100,0)');
+  g.fillStyle = glow; g.fillRect(600, 0, 1320, 720);
+  circle(1272, 332, 43, 'rgba(255,245,215,.88)');
+
+  // layered warm cloud bank
+  soft(240, 128, 500, 76, 'rgba(64,65,62,.42)', 34);
+  soft(720, 92, 380, 54, 'rgba(77,76,70,.36)', 28);
+  soft(1660, 142, 440, 82, 'rgba(65,66,63,.44)', 36);
+  soft(1100, 240, 390, 42, 'rgba(236,212,168,.26)', 34);
+  soft(420, 310, 420, 40, 'rgba(230,207,166,.2)', 34);
+  soft(1650, 325, 360, 34, 'rgba(237,212,166,.2)', 30);
+  soft(890, 368, 280, 30, 'rgba(86,82,74,.25)', 28);
+
+  // hazy far ridge
+  poly([[-20, 570], [40, 532], [110, 545], [190, 512], [260, 540], [350, 520], [430, 556], [520, 545], [610, 565], [690, 548], [770, 574], [870, 560], [960, 590], [1050, 563], [1130, 578], [1210, 550], [1310, 572], [1410, 544], [1520, 560], [1620, 530], [1730, 562], [1840, 526], [1940, 556], [1940, 660], [-20, 660]], 'rgba(133,122,104,.7)');
+
+  // smoke columns
+  function smokeColumn(x, baseY, height, dir, alpha, col) {
+    for (let i = 0; i < 24; i++) {
+      const t = i / 23, xx = x + dir * t * t * 170 + Math.sin(i * 1.7) * (11 + t * 32) + (rnd() - .5) * 30;
+      const yy = baseY - t * height + (rnd() - .5) * 22, rx = 20 + t * 62 + rnd() * 22, ry = 15 + t * 36 + rnd() * 14;
+      soft(xx, yy, rx, ry, col || 'rgba(66,62,56,' + (alpha * (1 - t * .38)).toFixed(3) + ')', 18 + t * 14);
+    }
+  }
+  smokeColumn(1218, 506, 400, .62, .48, 'rgba(70,65,58,.46)');
+  smokeColumn(656, 416, 235, -.25, .3, 'rgba(86,80,70,.34)');
+  smokeColumn(146, 520, 265, -.45, .32, 'rgba(52,49,44,.43)');
+  // sun bloom breaking through the smoke
+  g.save(); g.globalCompositeOperation = 'screen'; soft(1292, 330, 205, 155, 'rgba(255,214,154,.28)', 42); g.restore();
+
+  // ================= DISTANT VILLAGE =================
+  // distant roofline left
+  poly([[496, 610], [506, 528], [548, 504], [608, 515], [645, 486], [702, 496], [720, 466], [792, 483], [824, 610]], '#665e50');
+  poly([[702, 496], [720, 466], [792, 483], [806, 503], [748, 489]], '#a2947b');
+  poly([[648, 487], [702, 496], [697, 506], [644, 499]], '#988a72');
+  for (const [x, y, w, h] of [[535, 550, 26, 35], [580, 537, 27, 38], [665, 524, 25, 31], [755, 519, 26, 34], [530, 585, 24, 20]]) { g.fillStyle = 'rgba(39,36,31,.8)'; g.fillRect(x, y, w, h); g.fillStyle = 'rgba(197,168,121,.22)'; g.fillRect(x + w - 4, y, 4, h); }
+  // distant right roofline
+  poly([[1245, 610], [1272, 542], [1334, 528], [1370, 488], [1437, 508], [1462, 610]], '#625b4e');
+  poly([[1370, 488], [1437, 508], [1448, 533], [1410, 517], [1364, 505]], '#9d8f76');
+  for (const [x, y, w, h] of [[1290, 552, 24, 33], [1330, 548, 25, 35], [1380, 530, 22, 31], [1410, 548, 23, 37]]) { g.fillStyle = 'rgba(39,36,31,.78)'; g.fillRect(x, y, w, h); }
+  // mid courtyard wall
+  g.fillStyle = '#554f42'; g.fillRect(1080, 558, 170, 56); g.fillStyle = '#8c7e67'; g.fillRect(1080, 555, 170, 5);
+  for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(33,31,26,.6)'; g.fillRect(1095 + i * 33, 572, 18, 30); }
+  // trees / cypress accents
+  for (const [x, y, s] of [[1234, 610, 1], [514, 610, .8], [1100, 600, .6]]) {
+    g.fillStyle = '#3e4137'; g.beginPath(); g.ellipse(x, y - 50 * s, 13 * s, 55 * s, -.06, 0, TAU); g.fill(); g.fillStyle = 'rgba(150,140,105,.23)'; g.beginPath(); g.ellipse(x + 4 * s, y - 55 * s, 4 * s, 42 * s, -.06, 0, TAU); g.fill();
+  }
+
+  // ================= CHURCH =================
+  (function church() {
+    // base shadow + far buttress
+    g.fillStyle = '#4f4a3e'; g.fillRect(866, 500, 28, 110);
+    const towerGrad = dgrad(886, 300, 1020, 610, [[0, '#706857'], [.48, '#635b4c'], [1, '#494438']]);
+    poly([[886, 612], [886, 300], [899, 284], [899, 238], [922, 208], [936, 186], [948, 176], [960, 192], [976, 226], [976, 279], [1014, 308], [1014, 612]], towerGrad);
+    // sunlit right side
+    poly([[976, 226], [1014, 308], [1014, 612], [990, 612], [990, 298], [972, 265]], 'rgba(208,183,141,.36)');
+    // broken top chunk
+    poly([[934, 207], [948, 176], [956, 185], [948, 197], [960, 213], [942, 222]], '#514b3f');
+    // belfry openings
+    function arch(x, y, w, h, fill) { g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + w / 2); g.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y + h); g.closePath(); g.fillStyle = fill; g.fill(); }
+    arch(905, 317, 34, 66, '#22211d'); arch(954, 325, 34, 66, '#22211d');
+    g.fillStyle = 'rgba(213,188,141,.3)'; g.fillRect(907, 378, 32, 5); g.fillRect(956, 386, 34, 5);
+    // bell silhouette
+    g.fillStyle = '#2a2822'; g.beginPath(); g.moveTo(916, 354); g.quadraticCurveTo(922, 336, 922, 329); g.quadraticCurveTo(922, 324, 926, 324); g.quadraticCurveTo(930, 326, 930, 344); g.lineTo(934, 358); g.closePath(); g.fill();
+    // clock
+    circle(957, 449, 30, '#a5987d', '#322e27', 5);
+    circle(957, 449, 24, '#d0bf9c', 'rgba(62,54,43,.75)', 2);
+    for (let i = 0; i < 12; i++) { const a = i * TAU / 12; line(957 + Math.cos(a) * 18, 449 + Math.sin(a) * 18, 957 + Math.cos(a) * 21, 449 + Math.sin(a) * 21, 'rgba(50,44,35,.9)', 2); }
+    line(957, 449, 946, 438, '#2e2a23', 3); line(957, 449, 974, 445, '#2e2a23', 2.4); circle(957, 449, 3, '#2e2a23');
+    // lower doorway
+    arch(924, 532, 52, 80, '#24221d');
+    g.fillStyle = '#655b48'; g.fillRect(924, 596, 52, 15);
+    // stone courses / cracks
+    g.strokeStyle = 'rgba(45,41,34,.24)'; g.lineWidth = 1.5;
+    for (let y = 285; y < 600; y += 24) { g.beginPath(); g.moveTo(887, y); g.lineTo(975, y + 1); g.stroke(); }
+    for (let y = 315; y < 605; y += 28) { g.beginPath(); g.moveTo(980, y); g.lineTo(1013, y + 2); g.stroke(); }
+    line(900, 445, 912, 479, 'rgba(36,33,28,.7)', 2); line(912, 479, 904, 494, 'rgba(36,33,28,.7)', 2);
+    line(984, 380, 1000, 401, 'rgba(39,35,29,.6)', 1.6);
+    // bullet pocks
+    for (const [x, y] of [[927, 470], [931, 482], [1000, 338], [995, 510], [916, 411], [903, 540], [973, 465], [987, 556]]) { circle(x, y, 2 + rnd() * 1.8, 'rgba(28,26,22,.8)'); }
+    // ridge cross
+    line(948, 175, 948, 143, '#3a352d', 4); line(938, 153, 958, 153, '#3a352d', 4);
+    g.strokeStyle = '#7e7561'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(950, 175); g.lineTo(950, 145); g.stroke();
+  })();
+
+  // ================= LEFT RUIN =================
+  (function leftRuin() {
+    const facade = [[0, 88], [118, 84], [164, 104], [218, 93], [247, 155], [302, 168], [322, 243], [382, 230], [413, 308], [465, 315], [501, 404], [557, 428], [563, 612], [0, 612]];
+    poly(facade, vgrad(80, 620, [[0, '#6a604f'], [.35, '#5c5345'], [.75, '#4b453a'], [1, '#39352e']]));
+    // shadow side and warm rim
+    poly([[0, 88], [118, 84], [164, 104], [150, 130], [28, 117], [0, 130]], '#7f715b');
+    g.strokeStyle = 'rgba(221,194,146,.6)'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.beginPath(); facade.slice(0, 13).forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+    // tiles/stone lines
+    g.strokeStyle = 'rgba(40,36,30,.23)'; g.lineWidth = 1.5;
+    for (let y = 150; y < 610; y += 35) { g.beginPath(); g.moveTo(0, y + 4); g.lineTo(555, y - 2); g.stroke(); }
+    for (let x = 54; x < 550; x += 80) { g.beginPath(); g.moveTo(x, 110); g.lineTo(x - 8, 610); g.stroke(); }
+    // exposed beam at broken roof
+    line(248, 157, 231, 236, '#2e2921', 6); line(311, 171, 297, 223, '#2c271f', 5); line(382, 231, 399, 289, '#2b261f', 6); line(165, 107, 187, 166, '#2b271f', 5);
+    line(380, 230, 351, 262, 'rgba(36,32,26,.85)', 4);
+    // windows
+    function archWindow(x, y, w, h, lit) {
+      const bg = g.createLinearGradient(x, y, x + w, y + h); bg.addColorStop(0, lit ? '#3e3427' : '#1e1e1b'); bg.addColorStop(1, lit ? '#211d18' : '#2e2c25');
+      g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + w / 2); g.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y + h); g.closePath(); g.fillStyle = bg; g.fill();
+      g.strokeStyle = '#83745d'; g.lineWidth = 5; g.stroke();
+      g.strokeStyle = 'rgba(35,31,25,.9)'; g.lineWidth = 4; g.beginPath(); g.moveTo(x + w / 2, y + 2); g.lineTo(x + w / 2, y + h); g.moveTo(x, y + h * .56); g.lineTo(x + w, y + h * .56); g.stroke();
+      g.fillStyle = '#96876c'; g.fillRect(x - 9, y + h - 4, w + 18, 9);
+      g.fillStyle = 'rgba(27,24,20,.42)'; g.fillRect(x - 12, y + h + 5, w + 24, 7);
+      // glass glint
+      g.fillStyle = 'rgba(223,191,139,.18)'; g.beginPath(); g.moveTo(x + 7, y + h * .48); g.lineTo(x + w - 12, y + 8); g.lineTo(x + w - 8, y + 20); g.lineTo(x + 11, y + h * .6); g.closePath(); g.fill();
+    }
+    archWindow(48, 208, 65, 103, false);
+    archWindow(144, 189, 68, 108, false);
+    archWindow(247, 294, 67, 100, true);
+    archWindow(363, 385, 70, 105, false);
+    archWindow(461, 492, 58, 90, true);
+    // small upper window
+    g.fillStyle = '#22211d'; g.fillRect(300, 204, 30, 37); g.strokeStyle = '#81735d'; g.lineWidth = 4; g.strokeRect(300, 204, 30, 37); line(315, 204, 315, 241, '#3a3329', 3);
+    // balcony bands
+    g.fillStyle = 'rgba(39,35,29,.65)'; g.fillRect(214, 412, 220, 9); g.fillStyle = 'rgba(173,149,110,.28)'; g.fillRect(214, 407, 220, 4);
+    g.fillStyle = 'rgba(37,33,28,.6)'; g.fillRect(332, 515, 130, 7);
+    // bullet pocks and chipped plaster
+    for (let i = 0; i < 46; i++) {
+      const x = 15 + rnd() * 520, y = 140 + rnd() * 450; circle(x, y, 1 + rnd() * 2.5, 'rgba(34,30,25,.5)');
+    }
+    for (let i = 0; i < 35; i++) {
+      const x = rnd() * 550, y = 125 + rnd() * 470; g.fillStyle = 'rgba(164,125,91,' + (.1 + rnd() * .16) + ')'; g.fillRect(x, y, 5 + rnd() * 9, 2 + rnd() * 2);
+    }
+    // leaning door boards, bottom left
+    g.fillStyle = '#26231d'; g.beginPath(); g.moveTo(122, 612); g.lineTo(122, 553); g.quadraticCurveTo(145, 523, 168, 553); g.lineTo(168, 612); g.closePath(); g.fill();
+    g.strokeStyle = '#76654e'; g.lineWidth = 4; g.stroke(); line(130, 550, 162, 600, '#4d4233', 5); line(160, 556, 131, 599, '#514535', 5);
+    // crumbling missing corner at bottom
+    poly([[0, 534], [32, 553], [39, 578], [24, 598], [16, 612], [0, 612]], 'rgba(51,46,38,.96)');
+    poly([[0, 534], [32, 553], [21, 559], [0, 548]], '#84765e');
+  })();
+
+  // ================= RIGHT RUIN =================
+  (function rightRuin() {
+    const facade = [[1920, 58], [1794, 75], [1746, 101], [1711, 105], [1688, 165], [1642, 173], [1614, 251], [1574, 265], [1542, 341], [1508, 353], [1481, 438], [1442, 452], [1419, 535], [1384, 612], [1920, 612]];
+    poly(facade, vgrad(55, 620, [[0, '#5c5446'], [.3, '#6c6250'], [.68, '#514a3d'], [1, '#3e392f']]));
+    poly([[1920, 58], [1794, 75], [1746, 101], [1742, 143], [1858, 117], [1920, 114]], '#806f58');
+    g.strokeStyle = 'rgba(227,198,148,.56)'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.beginPath(); facade.slice(0, 14).forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+    g.strokeStyle = 'rgba(38,34,29,.24)'; g.lineWidth = 1.5;
+    for (let y = 150; y < 610; y += 35) { g.beginPath(); g.moveTo(1390, y - 4); g.lineTo(1920, y + 3); g.stroke(); }
+    for (let x = 1480; x < 1920; x += 86) { g.beginPath(); g.moveTo(x + 8, 110); g.lineTo(x, 610); g.stroke(); }
+    // exposed roof timbers
+    line(1712, 107, 1734, 174, '#2e2921', 6); line(1642, 175, 1661, 230, '#2a251f', 6); line(1574, 267, 1594, 320, '#2c261f', 5); line(1794, 77, 1774, 145, '#2d2820', 5);
+    line(1794, 77, 1844, 92, '#4b4032', 5); line(1844, 92, 1840, 129, '#3c3329', 5);
+    function archWindow(x, y, w, h, lit, boarded) {
+      const bg = g.createLinearGradient(x, y, x + w, y + h); bg.addColorStop(0, lit ? '#342d23' : '#1f1f1c'); bg.addColorStop(1, lit ? '#4b3b28' : '#2e2c26');
+      g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + w / 2); g.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y + h); g.closePath(); g.fillStyle = bg; g.fill();
+      g.strokeStyle = '#89785f'; g.lineWidth = 5; g.stroke();
+      g.strokeStyle = 'rgba(35,31,25,.9)'; g.lineWidth = 4; g.beginPath(); g.moveTo(x + w / 2, y + 2); g.lineTo(x + w / 2, y + h); g.moveTo(x, y + h * .58); g.lineTo(x + w, y + h * .58); g.stroke();
+      g.fillStyle = '#9a876b'; g.fillRect(x - 9, y + h - 4, w + 18, 9);
+      g.fillStyle = 'rgba(26,23,19,.4)'; g.fillRect(x - 12, y + h + 5, w + 24, 7);
+      if (boarded) { line(x - 7, y + h * .36, x + w + 7, y + h * .78, '#50402f', 7); line(x + w + 6, y + h * .28, x - 5, y + h * .8, '#5d4a36', 6); }
+      g.fillStyle = 'rgba(225,194,141,.15)'; g.beginPath(); g.moveTo(x + 9, y + h * .55); g.lineTo(x + w - 12, y + 10); g.lineTo(x + w - 8, y + 24); g.lineTo(x + 14, y + h * .67); g.closePath(); g.fill();
+    }
+    archWindow(1766, 164, 65, 98, false, false);
+    archWindow(1822, 308, 66, 106, true, false);
+    archWindow(1669, 265, 66, 100, false, true);
+    archWindow(1582, 363, 65, 100, false, false);
+    archWindow(1482, 493, 54, 87, true, false);
+    archWindow(1715, 460, 62, 100, true, false);
+    // torn red cloth banner
+    g.save(); g.translate(1700, 122); g.rotate(.12);
+    g.fillStyle = 'rgba(101,52,41,.88)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(55, 4); g.lineTo(52, 93); g.lineTo(39, 81); g.lineTo(27, 102); g.lineTo(15, 88); g.lineTo(2, 98); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(199,153,111,.24)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(12, 2); g.lineTo(10, 93); g.lineTo(2, 98); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(62,34,28,.45)'; g.lineWidth = 2; line(10, 9, 42, 54, 'rgba(62,34,28,.45)', 2); line(44, 15, 15, 74, 'rgba(62,34,28,.45)', 2);
+    g.restore();
+    // broken plaster & bullet holes
+    for (let i = 0; i < 44; i++) { const x = 1400 + rnd() * 510, y = 130 + rnd() * 470; circle(x, y, 1 + rnd() * 2.4, 'rgba(30,27,23,.48)'); }
+    for (let i = 0; i < 30; i++) { const x = 1420 + rnd() * 490, y = 140 + rnd() * 450; g.fillStyle = 'rgba(165,125,90,' + (.1 + rnd() * .14) + ')'; g.fillRect(x, y, 5 + rnd() * 10, 2 + rnd() * 2); }
+    // balcony shadow
+    g.fillStyle = 'rgba(34,30,25,.63)'; g.fillRect(1622, 455, 170, 9); g.fillStyle = 'rgba(167,143,103,.28)'; g.fillRect(1622, 451, 170, 3);
+    // crumbling corner lower left
+    poly([[1384, 612], [1392, 574], [1410, 581], [1416, 612]], 'rgba(67,61,51,.95)');
+  })();
+
+  // ================= STREET =================
+  g.fillStyle = '#443e33'; g.beginPath(); g.moveTo(0, 610); g.lineTo(W, 610); g.lineTo(W, 1080); g.lineTo(0, 1080); g.closePath(); g.fill();
+  const road = g.createLinearGradient(0, 606, 0, 1080);
+  road.addColorStop(0, '#8c7a60'); road.addColorStop(.24, '#78674f'); road.addColorStop(.56, '#5f5140'); road.addColorStop(1, '#342d25');
+  poly([[300, 606], [1465, 606], [1920, 1080], [0, 1080]], road);
+  // building-side shadows
+  poly([[0, 685], [300, 606], [312, 606], [0, 760]], 'rgba(31,27,22,.55)');
+  poly([[1920, 680], [1465, 606], [1450, 606], [1920, 760]], 'rgba(31,27,22,.43)');
+  // warm sunlight across the lane
+  poly([[320, 606], [900, 606], [1250, 1080], [170, 1080]], dgrad(700, 600, 300, 1080, [[0, 'rgba(255,214,155,.34)'], [.5, 'rgba(248,199,138,.16)'], [1, 'rgba(255,205,150,.03)']]));
+  // perspective seams
+  g.save();
+  g.beginPath(); g.moveTo(300, 606); g.lineTo(1465, 606); g.lineTo(1920, 1080); g.lineTo(0, 1080); g.closePath(); g.clip();
+  for (let i = -11; i <= 11; i++) {
+    const xb = 960 + i * 165; g.beginPath(); g.moveTo(960 + i * 12, 606); g.lineTo(xb, 1080); g.strokeStyle = 'rgba(35,29,24,' + (i % 2 ? .24 : .34) + ')'; g.lineWidth = i % 2 ? 1.2 : 2; g.stroke();
+  }
+  for (let i = 1; i <= 17; i++) {
+    const y = 606 + Math.pow(i / 17, 2.1) * 474; line(0, y, W, y, 'rgba(36,30,24,' + (.12 + i * .009) + ')', i > 10 ? 2 : 1.2);
+  }
+  // cobble stones near camera
+  for (let i = 0; i < 170; i++) {
+    const y = 670 + rnd() * 390, t = (y - 606) / 474, x = 160 + rnd() * 1600; const w = 14 + t * 34 + rnd() * 20, h = 4 + t * 9 + rnd() * 4;
+    g.fillStyle = 'rgba(230,201,158,' + (.035 + rnd() * .07) + ')'; g.beginPath(); g.ellipse(x, y, w, h, -.06, 0, TAU); g.fill();
+  }
+  // cracks
+  const cracks = [[[580, 690], [640, 712], [680, 705], [740, 735]], [[1170, 720], [1210, 748], [1290, 745], [1340, 780]], [[840, 870], [905, 890], [930, 940], [984, 950]], [[1380, 836], [1330, 860], [1310, 902]]];
+  for (const c of cracks) { g.beginPath(); c.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.strokeStyle = 'rgba(28,24,20,.46)'; g.lineWidth = 3; g.stroke(); }
+  // puddles / reflections
+  g.save(); g.globalCompositeOperation = 'screen';
+  for (const [x, y, rx, ry] of [[700, 690, 100, 13], [1190, 652, 100, 10], [880, 810, 150, 22], [1310, 902, 170, 28]]) {
+    const lg = g.createRadialGradient(x, y, 2, x, y, rx); lg.addColorStop(0, 'rgba(242,207,152,.24)'); lg.addColorStop(1, 'rgba(242,207,152,0)');
+    g.save(); g.translate(x, y); g.scale(1, ry / rx); g.fillStyle = lg; g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill(); g.restore();
+  }
+  g.restore();
+  g.restore();
+
+  // rubble at street edges
+  for (const [px, py, spread, n] of [[360, 610, 130, 38], [1360, 612, 100, 30], [1480, 665, 90, 24]]) {
+    for (let i = 0; i < n; i++) {
+      const x = px + (rnd() - .5) * spread, y = py + rnd() * 38, w = 8 + rnd() * 28, h = 5 + rnd() * 12;
+      g.fillStyle = rnd() < .5 ? '#514a3d' : '#6a5f4f'; g.beginPath(); g.ellipse(x, y, w, h, rnd() * 1.2, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(205,175,129,.25)'; g.beginPath(); g.ellipse(x - w * .16, y - h * .22, w * .55, h * .32, 0, 0, TAU); g.fill();
+    }
+  }
+
+  // ================= WRECKED TANK =================
+  (function tank() {
+    g.save();
+    // shadow
+    soft(272, 628, 195, 28, 'rgba(0,0,0,.43)', 12);
+    // hull
+    poly([[104, 610], [128, 561], [342, 550], [382, 574], [405, 620], [124, 624]], dgrad(150, 545, 200, 630, [[0, '#57513f'], [.35, '#403d31'], [1, '#24231d']]), '#171610', 4);
+    // top light
+    poly([[129, 560], [342, 550], [352, 562], [141, 575]], '#8b7c60');
+    // stowage boxes
+    poly([[158, 566], [205, 562], [208, 585], [162, 590]], '#514a38', '#26231c', 2);
+    poly([[218, 560], [271, 556], [274, 580], [222, 584]], '#4a4535', '#26231c', 2);
+    // turret
+    poly([[205, 551], [222, 512], [245, 491], [327, 491], [355, 510], [378, 553]], dgrad(240, 485, 245, 555, [[0, '#69604b'], [.4, '#494536'], [1, '#2b2a22']]), '#171610', 4);
+    poly([[244, 491], [327, 491], [341, 503], [253, 505]], '#8e8063');
+    // hatch
+    g.save(); g.translate(286, 487); g.rotate(-.05); rr(-18, -8, 36, 14, 7); g.fillStyle = '#6b604a'; g.fill(); g.strokeStyle = '#28251d'; g.lineWidth = 3; g.stroke(); g.restore();
+    // turret number
+    T('07', 264, 539, '700 24px "Bahnschrift SemiCondensed"', 'rgba(224,210,179,.72)');
+    // gun mantle + barrel
+    poly([[342, 503], [370, 500], [381, 521], [363, 529], [344, 522]], '#3d3a2e', '#171610', 3);
+    g.save(); g.translate(370, 512); g.rotate(-.105);
+    rr(0, -7, 176, 14, 3); g.fillStyle = dgrad(0, -8, 0, 8, [[0, '#77705c'], [.4, '#4d4a3d'], [1, '#24231e']]); g.fill(); g.strokeStyle = '#171610'; g.lineWidth = 3; g.stroke();
+    rr(164, -11, 34, 22, 3); g.fillStyle = '#3e3b31'; g.fill(); g.strokeStyle = '#171610'; g.lineWidth = 3; g.stroke();
+    g.restore();
+    // tracks
+    g.lineCap = 'round';
+    g.strokeStyle = '#171610'; g.lineWidth = 22; g.beginPath(); g.moveTo(124, 608); g.lineTo(386, 600); g.stroke();
+    g.strokeStyle = '#34322a'; g.lineWidth = 14; g.beginPath(); g.moveTo(124, 608); g.lineTo(386, 600); g.stroke();
+    for (let i = 0; i < 6; i++) { circle(143 + i * 44, 607 - i * 1.2, 10, '#504b3b', '#1e1c17', 3); circle(143 + i * 44, 607 - i * 1.2, 3, '#24221c'); }
+    for (let i = 0; i < 18; i++) { line(127 + i * 15, 600 - i * .55, 129 + i * 15, 613 - i * .55, 'rgba(12,11,9,.8)', 2); }
+    // damage / fire
+    soft(150, 563, 52, 34, 'rgba(255,126,55,.5)', 16);
+    circle(143, 571, 12, 'rgba(255,177,78,.82)'); circle(153, 562, 7, 'rgba(255,214,128,.85)');
+    line(158, 566, 163, 537, 'rgba(255,165,76,.7)', 2); line(148, 569, 140, 542, 'rgba(255,155,68,.55)', 2);
+    g.restore();
+  })();
+
+  // ================= SANDBAGS =================
+  function sandbag(x, y, w, h, rot, light) {
+    g.save(); g.translate(x, y); g.rotate(rot || 0);
+    rr(-w / 2, -h / 2, w, h, h * .46);
+    g.fillStyle = dgrad(0, -h / 2, 0, h / 2, [[0, light ? '#a69673' : '#8f8164'], [.5, '#766b54'], [1, '#453f32']]); g.fill();
+    g.strokeStyle = 'rgba(29,26,21,.82)'; g.lineWidth = 2.5; g.stroke();
+    g.beginPath(); g.arc(-w * .46, 0, h * .34, -1.2, 1.2); g.strokeStyle = 'rgba(38,33,26,.55)'; g.lineWidth = 2; g.stroke();
+    g.beginPath(); g.arc(w * .46, 0, h * .34, Math.PI - 1.2, Math.PI + 1.2); g.stroke();
+    g.beginPath(); g.moveTo(-w * .28, -h * .28); g.quadraticCurveTo(0, -h * .38, w * .28, -h * .24); g.strokeStyle = 'rgba(236,213,169,.24)'; g.lineWidth = 3; g.stroke();
+    g.restore();
+  }
+  // left barricade
+  for (let i = 0; i < 4; i++) sandbag(25 + i * 72, 668, 80, 39, -.04 + i * .018, i % 2 === 0);
+  for (let i = 0; i < 3; i++) sandbag(62 + i * 76, 636, 83, 38, .04 - i * .02, i % 2 === 0);
+  for (let i = 0; i < 2; i++) sandbag(104 + i * 78, 606, 80, 34, -.03, i === 0);
+  // right barricade
+  for (let i = 0; i < 5; i++) sandbag(1568 + i * 78, 664, 82, 38, .035 - i * .015, i % 2 === 0);
+  for (let i = 0; i < 4; i++) sandbag(1608 + i * 78, 630, 80, 38, -.025 + i * .014, i % 2 === 0);
+  for (let i = 0; i < 2; i++) sandbag(1654 + i * 80, 598, 80, 35, .03, i === 1);
+
+  // ================= SOLDIERS =================
+  function drawAllyBack(x, feetY, s, tilt) {
+    g.save(); g.translate(x, feetY); g.scale(s, s); if (tilt) g.rotate(tilt);
+    g.fillStyle = 'rgba(12,10,8,.38)'; g.beginPath(); g.ellipse(0, 3, 40, 8, 0, 0, TAU); g.fill();
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const ink = '#242018', tunic = '#57503c', trouser = '#403c31', helmet = '#57513d', pack = '#433d30';
+    // legs
+    g.strokeStyle = ink; g.lineWidth = 17; g.beginPath(); g.moveTo(-9, -72); g.lineTo(-15, -35); g.lineTo(-15, -5); g.stroke();
+    g.strokeStyle = trouser; g.lineWidth = 13; g.beginPath(); g.moveTo(-9, -72); g.lineTo(-15, -35); g.lineTo(-15, -5); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 17; g.beginPath(); g.moveTo(10, -72); g.lineTo(18, -39); g.lineTo(20, -4); g.stroke();
+    g.strokeStyle = '#484333'; g.lineWidth = 13; g.beginPath(); g.moveTo(10, -72); g.lineTo(18, -39); g.lineTo(20, -4); g.stroke();
+    rr(-26, -9, 21, 13, 4); g.fillStyle = '#29251d'; g.fill(); rr(12, -9, 21, 13, 4); g.fill();
+    // torso
+    poly([[-23, -123], [18, -127], [28, -107], [24, -72], [15, -64], [-19, -65], [-28, -84], [-29, -111]], dgrad(-25, -125, 28, -60, [[0, '#6a6249'], [.55, tunic], [1, '#363226']]), ink, 3);
+    // pack
+    rr(-20, -119, 39, 50, 7); g.fillStyle = dgrad(-20, -119, 20, -69, [[0, '#5a513e'], [1, pack]]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke();
+    rr(-13, -106, 25, 19, 4); g.fillStyle = '#514837'; g.fill(); g.strokeStyle = 'rgba(26,22,17,.72)'; g.lineWidth = 2; g.stroke();
+    line(-19, -88, 19, -88, 'rgba(25,21,16,.65)', 3);
+    // straps
+    line(-22, -121, 2, -93, '#2d281e', 5); line(18, -124, 2, -93, '#2d281e', 5);
+    // arms
+    g.strokeStyle = ink; g.lineWidth = 13; g.beginPath(); g.moveTo(-24, -112); g.lineTo(-31, -88); g.lineTo(-19, -69); g.stroke();
+    g.strokeStyle = tunic; g.lineWidth = 9; g.beginPath(); g.moveTo(-24, -112); g.lineTo(-31, -88); g.lineTo(-19, -69); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 13; g.beginPath(); g.moveTo(22, -112); g.lineTo(30, -90); g.lineTo(27, -72); g.stroke();
+    g.strokeStyle = '#5d573f'; g.lineWidth = 9; g.beginPath(); g.moveTo(22, -112); g.lineTo(30, -90); g.lineTo(27, -72); g.stroke();
+    // rifle
+    g.save(); g.translate(35, -67); g.rotate(-.17);
+    g.fillStyle = '#28241e'; g.fillRect(-5, -87, 9, 101); g.fillStyle = '#503b28'; g.fillRect(-8, -31, 15, 46); g.fillStyle = '#77705f'; g.fillRect(-2, -105, 3, 25);
+    g.restore();
+    // helmet (back)
+    circle(0, -139, 20, '#4e4836', ink, 3);
+    g.beginPath(); g.arc(0, -139, 20, Math.PI, 0); g.lineTo(20, -131); g.lineTo(-20, -131); g.closePath(); g.fillStyle = dgrad(0, -160, 0, -130, [[0, '#777057'], [.55, helmet], [1, '#3d382b']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke();
+    g.strokeStyle = 'rgba(225,194,145,.52)'; g.lineWidth = 2; g.beginPath(); g.arc(3, -139, 16, -1.3, -.15); g.stroke();
+    line(-17, -131, 18, -131, 'rgba(26,22,18,.7)', 2.5);
+    // warm rim
+    g.strokeStyle = 'rgba(239,198,137,.48)'; g.lineWidth = 2; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(27, -107); g.lineTo(24, -74); g.stroke(); g.beginPath(); g.moveTo(27, -90); g.lineTo(29, -74); g.stroke();
+    g.restore();
+  }
+  drawAllyBack(686, 655, .72, -.02);
+  drawAllyBack(594, 677, .88, .015);
+  drawAllyBack(1266, 656, .74, -.025);
+
+  function drawEnemy(x, feetY, s, facing, phase, alpha) {
+    g.save(); g.globalAlpha = alpha || 1; g.translate(x, feetY); g.scale(facing * s, s);
+    const ink = '#1e1c17';
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    // shadow
+    g.fillStyle = 'rgba(9,8,6,.45)'; g.beginPath(); g.ellipse(0, 3, 43, 9, 0, 0, TAU); g.fill();
+    function limb(pts, w, col, outline) { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (outline) { g.strokeStyle = ink; g.lineWidth = w + 5; g.stroke(); } g.strokeStyle = col; g.lineWidth = w; g.stroke(); }
+    // rear leg
+    limb([[-7, -77], [-29 * phase - 3, -40], [-37 * phase + 2, -6]], 15, '#3c4138', true);
+    poly([[-50 * phase, -9], [-29 * phase - 2, -12], [-25 * phase, 5], [-54 * phase - 3, 5]], '#24231f', ink, 3);
+    // rear arm / pack
+    rr(-37, -121, 27, 48, 7); g.fillStyle = dgrad(-37, -121, -10, -73, [[0, '#6c604b'], [1, '#3d372c']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke();
+    line(-30, -119, -17, -103, 'rgba(25,22,18,.7)', 3);
+    // torso
+    poly([[-23, -123], [12, -131], [27, -115], [26, -79], [16, -65], [-17, -64], [-27, -83]], dgrad(-22, -130, 25, -62, [[0, '#747664'], [.4, '#555c4e'], [1, '#333a32']]), ink, 3.2);
+    // gear belt & diagonal strap
+    g.fillStyle = '#2e2b22'; g.fillRect(-22, -82, 45, 8); g.fillStyle = '#a38e65'; g.fillRect(4, -83, 8, 10); g.fillStyle = '#362e22'; g.fillRect(-12, -86, 9, 14);
+    line(-19, -120, 16, -84, '#2d291f', 5);
+    rr(4, -121, 19, 25, 3); g.fillStyle = '#494637'; g.fill(); g.strokeStyle = ink; g.lineWidth = 2.2; g.stroke();
+    // head
+    rr(1, -140, 17, 19, 6); g.fillStyle = '#a98664'; g.fill(); g.strokeStyle = ink; g.lineWidth = 2.5; g.stroke();
+    poly([[14, -139], [22, -134], [15, -130]], '#ac8866', ink, 2);
+    // helmet dome & brim
+    g.beginPath(); g.moveTo(-13, -145); g.quadraticCurveTo(-8, -166, 10, -164); g.quadraticCurveTo(26, -161, 25, -144); g.lineTo(31, -141); g.lineTo(10, -138); g.lineTo(-14, -141); g.closePath();
+    g.fillStyle = dgrad(0, -165, 0, -137, [[0, '#777664'], [.5, '#555a4c'], [1, '#35392f']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3.2; g.stroke();
+    g.strokeStyle = 'rgba(223,199,154,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(-5, -156); g.quadraticCurveTo(7, -164, 19, -153); g.stroke();
+    g.fillStyle = '#25231d'; g.fillRect(12, -144, 11, 2.5);
+    // neck / face
+    g.fillStyle = 'rgba(51,39,29,.45)'; g.fillRect(5, -136, 9, 4);
+    // rifle held forward
+    g.save(); g.translate(16, -104); g.rotate(-.05);
+    poly([[-10, -6], [58, -12], [86, -7], [86, 2], [58, 6], [9, 9], [-9, 2]], '#3e3326', ink, 3);
+    g.fillStyle = '#20211e'; g.fillRect(72, -8, 59, 6); g.fillStyle = '#5e4b35'; g.fillRect(10, -4, 45, 10);
+    g.fillStyle = '#1d1c18'; g.fillRect(22, 6, 11, 19); g.fillStyle = '#84745a'; g.fillRect(40, -10, 20, 3);
+    g.restore();
+    // front leg
+    limb([[-2, -74], [27 * phase, -42], [38 * phase, -5]], 16, '#485044', true);
+    poly([[25 * phase, -9], [46 * phase, -12], [50 * phase, 5], [26 * phase, 5]], '#26251f', ink, 3);
+    // front arm + hand
+    limb([[10, -115], [31, -98], [43, -98]], 13, '#5b6152', true);
+    g.save(); g.translate(43, -98); g.rotate(-.06); rr(-10, -8, 25, 19, 7); g.fillStyle = '#595e50'; g.fill(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke();
+    g.fillStyle = '#a43f30'; rr(3, -8, 12, 19, 2); g.fill(); g.strokeStyle = ink; g.lineWidth = 2; g.stroke(); g.restore();
+    // front arm rear part
+    limb([[6, -116], [-12, -95], [14, -99]], 12, '#626756', true);
+    // warm rim along chest & helmet
+    g.strokeStyle = 'rgba(246,206,148,.55)'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(25, -112); g.lineTo(23, -82); g.stroke();
+    g.strokeStyle = 'rgba(32,29,24,.55)'; g.lineWidth = 1.7; g.beginPath(); g.moveTo(-1, -121); g.lineTo(-4, -88); g.stroke();
+    g.restore();
+  }
+  // secondary enemy behind main target, mostly hidden by him
+  drawEnemy(1108, 639, .72, -1, .55, .96);
+  // main enemy
+  drawEnemy(980, 741, 1.22, -1, .9, 1);
+
+  // ================= TRACER / DUST =================
+  g.save(); g.globalCompositeOperation = 'screen';
+  const tg = g.createLinearGradient(1240, 692, 986, 582); tg.addColorStop(0, 'rgba(255,232,183,.75)'); tg.addColorStop(.55, 'rgba(255,219,160,.3)'); tg.addColorStop(1, 'rgba(255,245,215,0)');
+  g.strokeStyle = tg; g.lineWidth = 3; g.beginPath(); g.moveTo(1240, 692); g.lineTo(986, 582); g.stroke();
+  // impact spark where the round meets the target
+  g.save(); g.translate(986, 582); const hg = g.createRadialGradient(0, 0, 1, 0, 0, 42); hg.addColorStop(0, 'rgba(255,247,215,.95)'); hg.addColorStop(.3, 'rgba(255,188,103,.65)'); hg.addColorStop(1, 'rgba(255,160,70,0)'); g.fillStyle = hg; g.beginPath(); g.arc(0, 0, 42, 0, TAU); g.fill();
+  for (let i = 0; i < 9; i++) { const a = i * .7 + .2, r1 = 8 + rnd() * 8, r2 = 22 + rnd() * 25; g.strokeStyle = i % 2 ? 'rgba(255,228,168,.92)' : 'rgba(255,172,92,.86)'; g.lineWidth = i % 2 ? 2.5 : 1.6; g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); g.stroke(); }
+  g.restore();
+  g.restore();
+  // floating dust / ash
+  for (let i = 0; i < 120; i++) {
+    const x = rnd() * W, y = 110 + rnd() * 820, r = .8 + rnd() * 2;
+    g.fillStyle = 'rgba(255,222,170,' + (.07 + rnd() * .2) + ')'; g.beginPath(); g.ellipse(x, y, r, r * .7, rnd(), 0, TAU); g.fill();
+  }
+  // distant birds
+  g.strokeStyle = 'rgba(40,36,30,.62)'; g.lineWidth = 2; g.lineCap = 'round';
+  for (const [x, y, s] of [[1092, 221, 1], [1122, 202, .75], [1153, 214, .58], [788, 256, .7]]) { g.beginPath(); g.moveTo(x - 10 * s, y); g.quadraticCurveTo(x - 4 * s, y - 7 * s, x, y); g.quadraticCurveTo(x + 5 * s, y - 7 * s, x + 11 * s, y + 1 * s); g.stroke(); }
+
+  // ================= FIRST-PERSON M1 GARAND =================
+  function weapon() {
+    g.save(); g.translate(1290, 745); g.rotate(.43);
+    const ink = '#14110d';
+    // drop shadow
+    g.fillStyle = 'rgba(0,0,0,.38)'; g.beginPath(); g.ellipse(430, 120, 390, 125, -.03, 0, TAU); g.fill();
+
+    // ---------- wooden stock ----------
+    const stockPts = [[638, -84], [987, -128], [1108, -82], [1098, 44], [765, 70], [632, 45]];
+    poly(stockPts, dgrad(0, -100, 0, 75, [[0, '#a26d43'], [.28, '#7b4e2e'], [.65, '#57351f'], [1, '#352115']]), ink, 5);
+    g.save(); poly(stockPts, null); g.clip();
+    poly([[647, -82], [980, -122], [1018, -105], [670, -63]], 'rgba(222,168,107,.42)');
+    poly([[670, 46], [1080, 25], [1100, 45], [766, 68]], 'rgba(35,21,13,.42)');
+    for (let i = 0; i < 17; i++) { g.beginPath(); const yy = -65 + i * 7 + rnd() * 4; g.moveTo(640, yy); g.bezierCurveTo(750, yy - 8 + rnd() * 14, 900, yy - 10 + rnd() * 14, 1090, yy - 24); g.strokeStyle = 'rgba(38,23,13,' + (.14 + rnd() * .18) + ')'; g.lineWidth = 1 + rnd() * 1.5; g.stroke(); }
+    for (let i = 0; i < 5; i++) { g.beginPath(); g.ellipse(700 + i * 78, -13 - i * 8, 34 + rnd() * 20, 6, -.12, 0, TAU); g.strokeStyle = 'rgba(222,169,106,.14)'; g.lineWidth = 2.5; g.stroke(); }
+    g.restore();
+    // stock comb/cheek light
+    line(655, -72, 965, -111, 'rgba(245,205,151,.32)', 4);
+    // butt plate reinforcement & oil bottle pouch on stock
+    rr(920, -52, 95, 67, 10); g.fillStyle = dgrad(920, -52, 1000, 15, [[0, '#6c593d'], [1, '#372a1c']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 4; g.stroke();
+    g.beginPath(); g.moveTo(923, -14); g.quadraticCurveTo(965, -28, 1012, -15); g.strokeStyle = 'rgba(217,174,112,.35)'; g.lineWidth = 3; g.stroke(); circle(955, -10, 5, '#a98856', ink, 2);
+    // stock band
+    g.fillStyle = '#2c2d29'; g.fillRect(770, -96, 20, 160); g.save(); g.translate(0,0); g.rotate(0); g.restore();
+    g.fillStyle = 'rgba(147,149,130,.4)'; g.fillRect(772, -94, 5, 130);
+    // sling swivel
+    circle(830, 63, 10, '#2a2924', ink, 4); circle(830, 63, 4, '#8b7551');
+
+    // ---------- barrel & front sight ----------
+    poly([[-65, -41], [-16, -48], [48, -52], [64, -36], [60, -2], [-18, -1], [-65, -11]], dgrad(0, -52, 0, 1, [[0, '#6b6a5b'], [.28, '#43443c'], [.64, '#262823'], [1, '#11130f']]), ink, 4);
+    poly([[46, -54], [74, -56], [75, 0], [47, 2]], '#292b27', ink, 3); circle(59, -27, 2.6, '#8a8c7b');
+    g.beginPath(); g.ellipse(-66, -26, 4, 16, -.04, 0, TAU); g.fillStyle = '#0d0d0b'; g.fill(); g.strokeStyle = '#696756'; g.lineWidth = 3; g.stroke();
+    // front sight
+    poly([[-10, -52], [-9, -77], [4, -77], [7, -53]], '#242621', ink, 3);
+    poly([[-11, -80], [-4, -89], [5, -81], [4, -73], [-9, -73]], '#3e4038', ink, 2.5);
+    line(-2, -80, -1, -62, '#c4b78f', 2);
+    // light highlight along barrel
+    line(-50, -37, 45, -46, 'rgba(223,202,155,.4)', 2.5);
+
+    // ---------- wooden handguard ----------
+    const hgPts = [[34, -52], [62, -61], [276, -70], [319, -52], [334, -28], [310, 14], [250, 21], [58, 6], [30, -25]];
+    poly(hgPts, dgrad(0, -72, 0, 24, [[0, '#a36f45'], [.3, '#815331'], [.7, '#5a3822'], [1, '#3b2618']]), ink, 5);
+    g.save(); poly(hgPts, null); g.clip();
+    poly([[50, -57], [270, -66], [306, -52], [78, -39]], 'rgba(230,182,122,.4)');
+    poly([[54, 1], [300, 8], [315, 16], [64, 11]], 'rgba(37,23,14,.42)');
+    for (let i = 0; i < 11; i++) { const yy = -45 + i * 6; g.beginPath(); g.moveTo(32, yy + 3); g.bezierCurveTo(120, yy - 5 - rnd() * 8, 220, yy + 1 + rnd() * 9, 325, yy - 8); g.strokeStyle = 'rgba(41,25,14,' + (.15 + rnd() * .16) + ')'; g.lineWidth = 1 + rnd(); g.stroke(); }
+    g.restore();
+    // steel bands around handguard
+    for (const bx of [83, 172, 269]) { g.save(); g.translate(bx, 0); g.rotate(-.045); rr(-8, -64, 16, 80, 3); g.fillStyle = dgrad(-8, 0, 8, 0, [[0, '#22231f'], [.45, '#68685a'], [.62, '#41423a'], [1, '#1c1e1a']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke(); g.fillStyle = '#83836f'; g.fillRect(-2, -61, 3, 74); g.restore(); }
+    // sling swivel front
+    circle(215, 23, 8, '#252620', ink, 3); circle(215, 23, 3, '#8d7c5a');
+
+    // ---------- receiver / action ----------
+    poly([[263, -58], [368, -75], [611, -86], [692, -61], [728, -34], [708, 28], [633, 65], [450, 71], [310, 61], [258, 30]], dgrad(280, -85, 430, 75, [[0, '#626458'], [.23, '#3e413a'], [.58, '#242620'], [1, '#12140f']]), ink, 5);
+    poly([[273, -48], [610, -76], [658, -57], [297, -27]], 'rgba(183,179,151,.36)');
+    poly([[286, 25], [610, 42], [678, 13], [700, 24], [628, 59], [300, 54]], 'rgba(9,11,9,.4)');
+    // bolt / operating rod
+    poly([[438, -70], [466, -73], [472, -51], [441, -48]], '#8d8d7c', ink, 3);
+    poly([[460, -63], [510, -63], [510, -51], [462, -51]], '#74776a', ink, 2.5);
+    circle(592, -47, 11, '#363932', ink, 3); circle(592, -47, 4, '#a19e87');
+    // bolt handle turning up
+    g.save(); g.translate(542, -39); g.rotate(-.65); rr(0, -9, 56, 18, 8); g.fillStyle = dgrad(0, -9, 0, 9, [[0, '#73756a'], [.45, '#3d4039'], [1, '#1b1d19']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 3.2; g.stroke(); circle(56, 0, 12, '#4b4e45', ink, 3); circle(56, 0, 4, '#9b987f'); g.restore();
+    // rear aperture sight
+    poly([[474, -86], [552, -88], [560, -72], [480, -70]], '#30332e', ink, 3);
+    poly([[501, -94], [532, -96], [540, -84], [496, -82]], '#595d51', ink, 2.5);
+    g.beginPath(); g.arc(518, -91, 6, 0, TAU); g.fillStyle = '#11120f'; g.fill(); g.strokeStyle = '#a6a48d'; g.lineWidth = 2; g.stroke();
+    for (let i = 0; i < 4; i++) circle(325 + i * 16, 45, 3.3, '#9b9881', ink, 1.5);
+    // maker stamp
+    g.save(); g.translate(334, -18); g.rotate(-.01); g.font = '600 15px "Bahnschrift SemiCondensed"'; g.fillStyle = 'rgba(213,207,180,.72)'; g.fillText('U.S. RIFLE', 0, 0); g.font = '500 8px "Cascadia Mono"'; g.fillStyle = 'rgba(178,177,151,.63)'; g.fillText('CAL. .30 M1 / SPRINGFIELD', 0, 12); g.restore();
+    // clipped en-bloc clip on top
+    poly([[347, -78], [440, -84], [446, -77], [352, -71]], '#908e7c', ink, 2); line(360, -75, 430, -80, 'rgba(45,45,38,.65)', 2);
+    // tiny scratches
+    for (let i = 0; i < 18; i++) { const x = 280 + rnd() * 400, y = -65 + rnd() * 110; line(x, y, x + 5 + rnd() * 18, y - 1 + rnd() * 3, 'rgba(207,201,171,' + (.08 + rnd() * .12) + ')', 1); }
+
+    // ---------- trigger guard & lower wood ----------
+    g.beginPath(); g.moveTo(552, 47); g.quadraticCurveTo(580, 108, 641, 70); g.strokeStyle = ink; g.lineWidth = 11; g.stroke(); g.strokeStyle = '#3e4037'; g.lineWidth = 4; g.stroke();
+    poly([[519, 43], [552, 49], [627, 146], [590, 178], [548, 116], [507, 77]], dgrad(520, 45, 640, 170, [[0, '#795033'], [.55, '#56371f'], [1, '#2e1e13']]), ink, 4.5);
+    poly([[529, 58], [547, 62], [597, 143], [578, 151]], 'rgba(213,163,105,.25)');
+    g.beginPath(); g.moveTo(589, 54); g.quadraticCurveTo(579, 78, 600, 86); g.strokeStyle = '#4c4e45'; g.lineWidth = 4.5; g.stroke();
+    // wood grain on grip
+    for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(540 + i * 4, 67 + i * 4); g.quadraticCurveTo(572 + i * 5, 105 + i * 5, 605 + i * 2, 139 + i * 4); g.strokeStyle = 'rgba(34,21,13,.28)'; g.lineWidth = 1.4; g.stroke(); }
+
+    // ---------- forearm / sleeve ----------
+    const sleevePts = [[96, 23], [176, 59], [291, 99], [487, 110], [790, 104], [1080, 170], [1080, 310], [590, 286], [340, 205], [186, 167], [84, 112], [58, 65]];
+    poly(sleevePts, dgrad(100, 40, 400, 270, [[0, '#807550'], [.28, '#625b40'], [.62, '#474530'], [1, '#292a20']]), ink, 6);
+    g.save(); poly(sleevePts, null); g.clip();
+    // fabric folds
+    for (let i = 0; i < 11; i++) { const x = 190 + i * 54; g.beginPath(); g.moveTo(x, 82 + i * 7); g.quadraticCurveTo(x + 44, 128 + i * 8, x + 82, 182 + i * 7); g.strokeStyle = i % 2 ? 'rgba(20,19,14,.34)' : 'rgba(194,173,127,.2)'; g.lineWidth = 5 + (i % 3) * 2; g.stroke(); }
+    for (let i = 0; i < 9; i++) { g.beginPath(); g.ellipse(260 + rnd() * 500, 120 + rnd() * 130, 50 + rnd() * 50, 9 + rnd() * 8, rnd() * .8 - .4, 0, TAU); g.strokeStyle = 'rgba(24,23,17,.2)'; g.lineWidth = 3; g.stroke(); }
+    g.restore();
+    // seam and cuff
+    g.beginPath(); g.moveTo(252, 86); g.quadraticCurveTo(305, 155, 390, 188); g.strokeStyle = 'rgba(25,23,17,.55)'; g.lineWidth = 3; g.stroke();
+    line(250, 90, 293, 85, 'rgba(203,183,137,.26)', 3);
+    g.save(); g.translate(122, 56); g.rotate(.48); rr(-17, -48, 37, 82, 8); g.fillStyle = dgrad(0, -48, 0, 34, [[0, '#7b7252'], [.5, '#5a563f'], [1, '#3e3d2e']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 4.5; g.stroke(); for (let i = 0; i < 4; i++) { line(-10 + i * 8, -40, -10 + i * 8, 26, 'rgba(25,23,17,.3)', 1.5); } g.restore();
+
+    // ---------- glove / hand ----------
+    poly([[73, -13], [108, -29], [170, -33], [216, -17], [242, 12], [238, 66], [213, 105], [164, 123], [113, 109], [75, 80], [54, 43]], dgrad(70, -20, 150, 140, [[0, '#927d5d'], [.4, '#66553f'], [1, '#3b3125']]), ink, 5);
+    // palm light from top
+    poly([[86, -15], [159, -29], [213, -12], [224, 13], [180, 24], [102, 15]], 'rgba(211,182,136,.23)');
+    // four fingers wrapping over the handguard
+    for (let i = 0; i < 4; i++) {
+      g.save(); g.translate(113 + i * 28, -24 - i * 2.2); g.rotate(.075);
+      rr(-13, -7, 25, 51, 11); g.fillStyle = dgrad(0, -7, 0, 44, [[0, '#9a8464'], [.45, '#756248'], [1, '#4a3d2e']]); g.fill(); g.strokeStyle = ink; g.lineWidth = 4.5; g.stroke();
+      g.beginPath(); g.moveTo(-7, 12); g.quadraticCurveTo(0, 17, 8, 13); g.strokeStyle = 'rgba(36,29,21,.55)'; g.lineWidth = 2; g.stroke();
+      g.beginPath(); g.moveTo(-7, -2); g.lineTo(7, -1); g.strokeStyle = 'rgba(52,41,29,.45)'; g.lineWidth = 1.5; g.stroke();
+      g.restore();
+    }
+    // knuckle seam & leather strap
+    g.beginPath(); g.moveTo(89, 44); g.quadraticCurveTo(112, 72, 168, 80); g.strokeStyle = 'rgba(32,26,19,.55)'; g.lineWidth = 3; g.stroke();
+    poly([[180, 73], [229, 54], [244, 76], [190, 105]], '#4a3c2c', ink, 3);
+    g.fillStyle = '#bea274'; g.fillRect(195, 78, 30, 4); circle(221, 84, 3, '#d1b383', ink, 1.5);
+    // stitched marks
+    for (let i = 0; i < 6; i++) line(94 + i * 17, 90 + i * 4, 101 + i * 17, 93 + i * 4, 'rgba(33,27,20,.5)', 1.5);
+    // wrist seam highlights
+    line(75, 25, 96, 64, 'rgba(228,200,153,.22)', 3);
+
+    g.restore();
+  }
+  weapon();
+
+  // ================= MUZZLE SMOKE =================
+  g.save(); g.globalCompositeOperation = 'screen';
+  const sm = g.createRadialGradient(1232, 676, 4, 1232, 676, 100); sm.addColorStop(0, 'rgba(255,208,142,.38)'); sm.addColorStop(.28, 'rgba(240,207,158,.16)'); sm.addColorStop(1, 'rgba(240,207,158,0)');
+  g.fillStyle = sm; g.beginPath(); g.arc(1232, 676, 100, 0, TAU); g.fill();
+  g.restore();
+  soft(1216, 660, 28, 19, 'rgba(224,211,188,.21)', 10);
+  soft(1184, 640, 36, 24, 'rgba(213,202,183,.17)', 13);
+  soft(1144, 616, 44, 29, 'rgba(205,197,181,.12)', 16);
+  soft(1086, 590, 52, 31, 'rgba(203,196,183,.075)', 20);
+  // muzzle flash small warm spark
+  g.save(); g.translate(1240, 692); g.globalCompositeOperation = 'screen';
+  const mf = g.createRadialGradient(0, 0, 1, 0, 0, 46); mf.addColorStop(0, 'rgba(255,247,218,.94)'); mf.addColorStop(.22, 'rgba(255,196,112,.62)'); mf.addColorStop(1, 'rgba(255,154,66,0)'); g.fillStyle = mf; g.beginPath(); g.arc(0, 0, 46, 0, TAU); g.fill();
+  g.rotate(-.45); poly([[0, 0], [-56, -9], [-22, -3], [-36, 7]], 'rgba(255,220,155,.8)'); g.restore();
+  // ejected casing
+  g.save(); g.translate(1104, 762); g.rotate(-.7); rr(-9, -3.5, 18, 7, 2.5); g.fillStyle = '#d7ab62'; g.shadowColor = '#ffca7b'; g.shadowBlur = 9; g.fill(); g.shadowBlur = 0; g.fillStyle = '#76512f'; g.fillRect(5, -2.5, 4, 5); g.restore();
+
+  // ================= COLOR GRADE & GRAIN =================
+  const grade = g.createLinearGradient(0, 0, W, 0);
+  grade.addColorStop(0, 'rgba(32,28,22,.16)'); grade.addColorStop(.45, 'rgba(255,189,116,.045)'); grade.addColorStop(1, 'rgba(255,193,125,.075)');
+  g.fillStyle = grade; g.fillRect(0, 0, W, H);
+  // subtle hairline scratches
+  for (let i = 0; i < 7; i++) { const x = 250 + rnd() * 1450; line(x, 0, x + (rnd() - .5) * 30, H, 'rgba(255,238,204,.025)', 1); }
+  const id = g.getImageData(0, 0, W, H), d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (rnd() - .5) * 21;
+    d[i] = Math.max(0, Math.min(255, d[i] + n)); d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n * .95)); d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n * .85));
+  }
+  g.putImageData(id, 0, 0);
+})();
+</script>
+</body>
+</html>
