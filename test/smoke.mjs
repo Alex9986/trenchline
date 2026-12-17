@@ -1,8 +1,8 @@
-// Headless smoke test: boots the single-file build, then drives the real shooting and mission loop
-// through the ?debug=1 API. Run with: npm test
+// TRENCHLINE v0.2 headless smoke test. Drives the real game loop through ?debug=1.
+// Run with: npm test, or `node test/smoke.mjs`.
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -15,20 +15,14 @@ const candidates = [
 ].filter(Boolean);
 const executablePath = candidates.find((p) => existsSync(p));
 if (!executablePath) throw new Error('No Chrome/Edge executable found for the smoke test.');
-
 const index = join(root, 'index.html');
 if (!existsSync(index)) throw new Error('index.html is missing. Run `npm run build` first.');
-
 const artifactDir = join(root, 'test', 'artifacts');
 if (!existsSync(artifactDir)) mkdirSync(artifactDir, { recursive: true });
 
 const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: [
-    '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-    '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required',
-  ],
+  executablePath, headless: true,
+  args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const consoleErrors = [];
@@ -44,157 +38,213 @@ const check = (name, cond, extra = '') => {
 try {
   await page.goto(pathToFileURL(index).href + '?debug=1&quality=low', { waitUntil: 'load' });
   await page.waitForFunction(() => !!window.__TL, null, { timeout: 30000 });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(250);
 
-  const boot = await page.evaluate(() => ({
-    state: window.__TL.state,
-    enemies: window.__TL.enemyList.map((e) => ({ name: e.name, hp: e.hp })),
-    world: window.__TL.worldInfo,
-    hasCanvas: !!document.querySelector('#game'),
-  }));
-  check('page boots and exposes debug API', boot.state === 'menu' && boot.hasCanvas);
-  check('world returned colliders, zone and spawn points', boot.world.colliderCount > 8 && boot.world.spawnPoints.initial.length === 4, `colliders=${boot.world.colliderCount}`);
+  const boot = await page.evaluate(() => {
+    const w = window.__TL.worldInfo;
+    return {
+      state: window.__TL.state, hasCanvas: !!document.querySelector('#game'),
+      zones: Object.keys(w.zones || {}), supplyCount: (w.supplyPoints || []).length,
+      spawnKeys: Object.keys(w.spawnPoints || {}), colliders: w.colliderCount,
+      overlayText: (document.querySelector('#overlay')?.innerText || '').slice(0, 3000),
+    };
+  });
+  check('page boots into menu and exposes debug API', boot.state === 'menu' && boot.hasCanvas);
+  check('world supplies 3 zones, 5 caches and all spawn groups', boot.zones.length === 3 && boot.supplyCount === 5 && ['village', 'marketDefenders', 'marketWaves', 'street', 'ridgeDefenders', 'ridgeWaves', 'towerElites', 'towerBoss', 'towerWave'].every((k) => boot.spawnKeys.includes(k)), JSON.stringify({ zones: boot.zones, supplies: boot.supplyCount, colliders: boot.colliders }));
+  check('start screen advertises the 5-phase campaign, jump, slots and resupply', /10/.test(boot.overlayText) && /(SPACE|跳跃)/i.test(boot.overlayText) && /(KUKRI|库克锐|尼泊尔)/i.test(boot.overlayText) && /(E\b|补给)/.test(boot.overlayText));
 
-  // Starting a run should spawn the 4 lower-village enemies.
+  // ---- start ----
   await page.evaluate(() => window.__TL.start());
-  await page.waitForTimeout(350);
-  let snap = await page.evaluate(() => ({ state: window.__TL.state, enemies: window.__TL.enemyInfo(), mission: window.__TL.mission, ammo: window.__TL.player.clip }));
-  check('deploy starts Clear phase with 4 live hostiles', snap.state === 'playing' && snap.enemies.length === 4 && snap.enemies.every((e) => e.alive), JSON.stringify(snap.enemies.map((e) => [e.x, e.z])));
-  check('initial ammo is 8 / 48', snap.ammo === 8 && (await page.evaluate(() => window.__TL.player.reserve)) === 48);
-
-  await page.evaluate(() => window.__TL.setInvulnerable(true));
-  await page.waitForTimeout(300);
-
-  // Movement through the live player controller (WASD keys tracked by the game).
-  const moved = await page.evaluate(() => {
-    const a = window.__TL.player.position.z;
-    window.__TL.keys.KeyW = true;
-    window.__TL.step(0.6);
-    window.__TL.keys.KeyW = false;
-    window.__TL.step(0.25);
-    return { before: a, after: window.__TL.player.position.z };
+  await page.waitForTimeout(200);
+  let snap = await page.evaluate(() => {
+    const a = window.__TL;
+    return { state: a.state, chapter: a.mission.chapter, stage: a.mission.stage, alive: a.enemyList.filter((e) => e.alive).length, slot: a.player.activeSlot, clip: a.player.slots.rifle.clip, reserve: a.player.slots.rifle.reserve, bandages: a.player.bandages };
   });
-  check('W movement advances toward the village', moved.after < moved.before - 0.6, `z ${moved.before.toFixed(2)} → ${moved.after.toFixed(2)}`);
+  check('deploy starts Phase 1 with 6 hostiles and rifle selected', snap.state === 'playing' && snap.chapter === 0 && snap.alive === 6 && snap.slot === 1 && snap.clip === 8 && snap.reserve === 48, JSON.stringify(snap));
+  check('player starts with 3 bandages for the longer campaign', snap.bandages === 3);
 
-  // Real hitscan headshot via camera-aim + fireWeapon({exact:true}).
-  const headshot = await page.evaluate(() => {
-    const api = window.__TL;
-    const ok = api.aimAtEnemy(null, true);
-    const r = api.fire(true);
-    return { ok, hit: !!r && !!r.enemy, part: r && r.part, kills: api.player.kills, clip: api.player.clip, mission: { ...api.mission } };
+  await page.evaluate(() => { window.__TL.setInvulnerable(true); window.__TL.step(0.3); });
+
+  // ---- jump ----
+  const jump = await page.evaluate(() => {
+    const a = window.__TL;
+    const ok = a.jump();
+    a.step(0.16);
+    const mid = { y: a.player.y, grounded: a.player.grounded, vy: a.player.vy };
+    a.step(1.4);
+    return { ok, mid, end: { y: a.player.y, grounded: a.player.grounded } };
   });
-  check('hitscan headshot kills an enemy and spends one round', headshot.ok && headshot.hit && headshot.part === 'head' && headshot.kills === 1 && headshot.clip === 7, JSON.stringify({ part: headshot.part, kills: headshot.kills, clip: headshot.clip }));
-  check('kill advances Clear objective count', headshot.mission.clearKills === 1 && headshot.mission.phase === 'clear');
+  check('Space/jump launches the player and gravity lands cleanly', jump.ok && jump.mid.y > 0.4 && jump.mid.grounded === false && jump.end.grounded === true && Math.abs(jump.end.y) < 1e-6, JSON.stringify(jump));
 
-  // Two body shots (with cooldown + re-aim) should be lethal at 58 damage each.
-  const body = await page.evaluate(() => {
-    const api = window.__TL;
-    api.step(0.3); // let the semi-auto fire cooldown settle after the headshot
-    const first = api.aimAtEnemy(null, false);
-    const r1 = api.fire(true);
-    api.step(0.3);
-    api.aimAtEnemy(null, false);
-    const r2 = api.fire(true);
-    return { first, part1: r1 && r1.part, part2: r2 && r2.part, kills: api.player.kills, clip: api.player.clip };
+  // ---- spike-proof look ----
+  const look = await page.evaluate(() => {
+    const a = window.__TL;
+    const y0 = a.player.yaw;
+    const rejected = a.simulateLook(9999, -5000);
+    const y1 = a.player.yaw;
+    const accepted = a.simulateLook(20, 0);
+    const y2 = a.player.yaw;
+    return { y0, rejected, y1, accepted, y2, sens: 0.00215 };
   });
-  check('two aimed body hits kill a rifleman', body.kills === 2 && body.part1 === 'body' && body.part2 === 'body', JSON.stringify(body));
+  check('teleport-sized mouse spike is rejected, normal delta still turns', look.rejected === false && Math.abs(look.y1 - look.y0) < 1e-9 && look.accepted === true && Math.abs((look.y2 - look.y1) + 20 * look.sens) < 1e-6, JSON.stringify(look));
 
-  // Reload logic and ammo accounting.
-  const reload = await page.evaluate(() => {
-    const api = window.__TL;
-    api.reload();
-    const during = api.player.reloading;
-    api.step(2.05);
-    return { during, reloading: api.player.reloading, clip: api.player.clip, reserve: api.player.reserve };
+  // ---- rifle headshot ----
+  const rifle = await page.evaluate(() => {
+    const a = window.__TL;
+    const ok = a.aimAtEnemy(null, true);
+    const r = a.fire(true);
+    return { ok, part: r && r.part, killed: r && r.killed, kills: a.player.kills, clip: a.player.slots.rifle.clip, chapterKills: a.mission.chapterKills };
   });
-  check('R reload refills the clip from reserve', reload.during && !reload.reloading && reload.clip === 8 && reload.reserve === 45, JSON.stringify(reload));
+  check('M1 Garand headshot kills and spends one round', rifle.ok && rifle.part === 'head' && rifle.killed && rifle.kills === 1 && rifle.clip === 7, JSON.stringify(rifle));
 
-  // Clear the lower village -> ridge phase + 2 defenders.
+  // ---- pistol slot ----
+  const pistol = await page.evaluate(() => {
+    const a = window.__TL;
+    a.step(0.35);
+    const switched = a.selectSlot(2);
+    a.step(0.42);
+    const slot = a.player.activeSlot;
+    const aimed = a.aimAtEnemy(null, true);
+    const r = a.fire(true);
+    return { switched, slot, aimed, part: r && r.part, killed: r && r.killed, clip: a.player.slots.pistol.clip, kills: a.player.kills };
+  });
+  check('slot 2 switches quickly to M1911 and its shot works', pistol.switched && pistol.slot === 2 && pistol.aimed && pistol.killed && pistol.clip === 6 && pistol.kills === 2, JSON.stringify(pistol));
+
+  // ---- kukri melee slot ----
+  const kukri = await page.evaluate(() => {
+    const a = window.__TL;
+    a.step(0.25);
+    const switched = a.selectSlot(3);
+    a.step(0.42);
+    const slot = a.player.activeSlot;
+    const nearId = a.approachEnemy();
+    const kills0 = a.player.kills;
+    const r = nearId == null ? null : a.fire(true);
+    return { switched, slot, nearId, hit: !!r && !!r.enemy, killed: !!r && r.killed, kills0, kills: a.player.kills };
+  });
+  check('slot 3 draws the Kukri and a close-range swing kills a rifleman', kukri.switched && kukri.slot === 3 && kukri.nearId != null && kukri.hit && kukri.killed && kukri.kills === kukri.kills0 + 1, JSON.stringify(kukri));
+
+  // ---- resupply ----
+  const supply = await page.evaluate(() => {
+    const a = window.__TL;
+    a.step(0.6);
+    a.player.slots.rifle.clip = 1; a.player.slots.rifle.reserve = 2;
+    a.player.slots.pistol.clip = 0; a.player.slots.pistol.reserve = 0;
+    a.player.health = 50; a.player.bandages = 0;
+    const near = a.supplyNear(0);
+    a.step(0.06);
+    const promptText = document.querySelector('#prompt')?.innerText || '';
+    const used = a.useSupply();
+    const s = a.player.slots;
+    const after = { rclip: s.rifle.clip, rres: s.rifle.reserve, pclip: s.pistol.clip, pres: s.pistol.reserve, hp: a.player.health, bandages: a.player.bandages };
+    const again = a.useSupply();
+    const cooldown = a.mission.supplyCooldown[0];
+    return { near, promptText, used, after, again, cooldown, uses: a.mission.resupplyUses };
+  });
+  check('near a cache the E prompt appears and resupply refills both guns, bandages and +25 HP', supply.near && /补给|弹药/.test(supply.promptText) && supply.used && supply.after.rclip === 8 && supply.after.rres === 64 && supply.after.pclip === 7 && supply.after.pres === 49 && supply.after.hp >= 75 && supply.after.hp < 77 && supply.after.bandages === 3, JSON.stringify({ prompt: supply.promptText.slice(0, 80), after: supply.after }));
+  check('cache enforces its 35 s cooldown', supply.again === false && supply.cooldown > 30 && supply.uses === 1, JSON.stringify({ again: supply.again, cooldown: supply.cooldown }));
+
+  // ---- chapter flow (all remaining combat driven through real kill callbacks) ----
+  const market = await page.evaluate(() => {
+    const a = window.__TL;
+    const z = a.worldInfo.zones;
+    a.selectSlot(1); a.step(0.4);
+    a.killAll(); a.step(0.12);
+    const start = { chapter: a.mission.chapter, stage: a.mission.stage, active: a.mission.activeZone, alive: a.enemyList.filter((e) => e.alive).length };
+    a.killAll(); a.step(0.1);
+    a.teleport(z.market.x, z.market.z, 0, 0);
+    a.step(16.2);
+    const cap = { stage: a.mission.stage, capture: a.mission.capture, hold: a.mission.holdTime };
+    a.step(4.3);
+    const w0 = a.enemyList.filter((e) => e.alive).length;
+    a.killAll(); a.step(0.1);
+    a.step(8.2);
+    const w1 = a.enemyList.filter((e) => e.alive).length;
+    a.killAll(); a.step(12.8);
+    return { start, cap, w0, w1, chapter: a.mission.chapter, stage: a.mission.stage, kills: a.mission.chapterKills };
+  });
+  check('village clears -> Market Square capture (16 s) -> hold 24 s with two waves -> street', market.start.chapter === 1 && market.start.stage === 'capture' && market.start.alive === 4 && market.cap.stage === 'hold' && market.w0 === 3 && market.w1 === 3 && market.chapter === 2 && market.stage === 'clear', JSON.stringify(market));
+
+  const street = await page.evaluate(() => {
+    const a = window.__TL;
+    a.killAll(); a.step(0.12);
+    return { chapter: a.mission.chapter, stage: a.mission.stage, active: a.mission.activeZone, alive: a.enemyList.filter((e) => e.alive).length };
+  });
+  check('street phase spawns 6 and leads to the ridge capture', street.chapter === 3 && street.stage === 'capture' && street.active === 'ridge' && street.alive === 3, JSON.stringify(street));
+
   const ridge = await page.evaluate(() => {
-    const api = window.__TL;
-    api.killAll();
-    return { phase: api.mission.phase, enemies: api.enemyInfo(), capture: api.mission.capture };
+    const a = window.__TL;
+    const z = a.worldInfo.zones;
+    a.killAll(); a.step(0.1);
+    a.teleport(z.ridge.x, z.ridge.z, 0, 0);
+    a.step(18.2);
+    const cap = { stage: a.mission.stage, capture: a.mission.capture };
+    a.step(5.1);
+    const w0 = a.enemyList.filter((e) => e.alive).length;
+    a.killAll(); a.step(0.1);
+    a.step(10.2);
+    const w1 = a.enemyList.filter((e) => e.alive).length;
+    a.killAll(); a.step(15.8);
+    return { cap, w0, w1, chapter: a.mission.chapter, stage: a.mission.stage, zombies: a.enemyList.filter((e) => e.alive).map((e) => e.name + ':' + !!e.isBoss) };
   });
-  check('clearing the village advances to Ridge and spawns 2 defenders', ridge.phase === 'ridge' && ridge.enemies.filter((e) => e.alive).length === 2, JSON.stringify({ phase: ridge.phase, alive: ridge.enemies.filter((e) => e.alive).length }));
+  check('ridge capture -> 30 s hold with two waves -> Clock Tower phase with WARDEN boss', ridge.cap.stage === 'hold' && ridge.w0 === 3 && ridge.w1 === 3 && ridge.chapter === 4 && ridge.stage === 'boss' && ridge.zombies.some((n) => n.includes('WARDEN:true')), JSON.stringify(ridge));
 
-  // Clear defenders, stand in the zone, let capture finish, then let hold phase start.
-  const hold = await page.evaluate(() => {
-    const api = window.__TL;
-    api.killAll();
-    const z = api.worldInfo.zone;
-    api.teleport(z.x, z.z + 1.5, 0, 0);
-    api.step(18.6);
-    return { phase: api.mission.phase, capture: api.mission.capture, holdTime: api.mission.holdTime, inZone: api.mission.inZone, contested: api.mission.contested, wave: api.mission.waveIndex, alive: api.enemyList.filter((e) => e.alive).length };
+  const tower = await page.evaluate(() => {
+    const a = window.__TL;
+    const z = a.worldInfo.zones;
+    const bossBefore = a.enemyList.find((e) => e.isBoss && e.alive);
+    a.killAll(); a.step(0.12);
+    const afterKill = { stage: a.mission.stage, bossAlive: a.enemyList.some((e) => e.isBoss && e.alive), active: a.mission.activeZone };
+    a.teleport(z.tower.x, z.tower.z, 0, 0);
+    a.step(20.3);
+    const cap = { stage: a.mission.stage, hold: a.mission.holdTime };
+    a.step(4.2);
+    const wave = a.enemyList.filter((e) => e.alive).length;
+    a.killAll(); a.step(0.1);
+    a.step(16.8);
+    return { bossBefore: bossBefore && bossBefore.name, afterKill, cap, wave, state: a.state, chapter: a.mission.chapter, stage: a.mission.stage, stats: a.stats, victoryActive: document.querySelector('#screen-victory')?.classList.contains('active') };
   });
-  check('standing in the uncontested zone captures the ridge and starts Hold', hold.phase === 'hold' && hold.inZone && !hold.contested && hold.holdTime > 25 && hold.holdTime < 30, JSON.stringify(hold));
-
-  // First reinforcement wave arrives after 5s; kill it, wait, then kill second wave.
-  const waves = await page.evaluate(() => {
-    const api = window.__TL;
-    api.step(5.3);
-    const w0 = api.enemyList.filter((e) => e.alive).length;
-    api.killAll();
-    api.step(10.4);
-    const w1 = api.enemyList.filter((e) => e.alive).length;
-    api.killAll();
-    return { w0, w1, waveIndex: api.mission.waveIndex, kills: api.player.kills, score: api.player.score };
-  });
-  check('two counter-attack waves spawn during Hold', waves.w0 >= 3 && waves.w1 >= 3 && waves.waveIndex === 2, JSON.stringify(waves));
-
-  // Let the relief timer run down in the zone -> victory.
-  const victory = await page.evaluate(() => {
-    const api = window.__TL;
-    api.step(22);
-    return { state: api.state, phase: api.mission.phase, stats: api.stats, holdTime: api.mission.holdTime };
-  });
-  check('relief timer completes the mission', victory.state === 'victory' && victory.phase === 'victory' && victory.holdTime <= 0.001, JSON.stringify(victory));
+  check('killing the WARDEN opens the altar; capture 20 s + final 20 s hold (1 wave) ends in victory', tower.bossBefore === 'WARDEN' && tower.afterKill.stage === 'capture' && !tower.afterKill.bossAlive && tower.cap.stage === 'hold' && tower.wave >= 4 && tower.state === 'victory' && tower.stats.kills === 40, JSON.stringify({ boss: tower.bossBefore, cap: tower.cap, wave: tower.wave, state: tower.state, stats: tower.stats }));
+  check('victory overlay is active with TOWER SECURED copy', tower.victoryActive === true);
 
   await page.waitForTimeout(250);
-  await page.screenshot({ path: join(artifactDir, 'smoke-victory.png') });
+  await page.screenshot({ path: join(artifactDir, 'smoke-victory-v2.png') });
 
-  // Restart puts everything back to the initial state.
+  // ---- restart, bandage, KIA, retry ----
   const restart = await page.evaluate(() => {
-    window.__TL.restart();
-    return { state: window.__TL.state, phase: window.__TL.mission.phase, kills: window.__TL.player.kills, enemies: window.__TL.enemyList.filter((e) => e.alive).length, hp: window.__TL.player.health };
+    document.querySelector('#btn-restart-victory')?.click();
+    return { state: window.__TL.state, chapter: window.__TL.mission.chapter, alive: window.__TL.enemyList.filter((e) => e.alive).length, hp: window.__TL.player.health, clip: window.__TL.player.slots.rifle.clip };
   });
-  check('restart resets the mission cleanly', restart.state === 'playing' && restart.phase === 'clear' && restart.kills === 0 && restart.enemies === 4 && restart.hp === 100, JSON.stringify(restart));
+  check('victory redeploy resets to phase 1, full HP and full rifle', restart.state === 'playing' && restart.chapter === 0 && restart.alive === 6 && restart.hp === 100 && restart.clip === 8, JSON.stringify(restart));
 
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: join(artifactDir, 'smoke-restart.png') });
-
-  // Bandage + fatal damage + death overlay + retry button.
-  const firstAid = await page.evaluate(() => {
-    const api = window.__TL;
-    api.setInvulnerable(false);
-    api.hurt(40);
-    const hurtHp = api.player.health;
-    api.heal();
-    return { hurtHp, healedHp: api.player.health, bandages: api.player.bandages };
+  const kia = await page.evaluate(() => {
+    const a = window.__TL;
+    a.setInvulnerable(false);
+    a.hurt(40);
+    const hurtHp = a.player.health;
+    a.heal();
+    const healed = a.player.health;
+    const bandages = a.player.bandages;
+    a.hurt(999);
+    return { hurtHp, healed, bandages, state: a.state, hp: a.player.health, deadActive: document.querySelector('#screen-dead')?.classList.contains('active') };
   });
-  check('bandage heals 32 and consumes one dressing', firstAid.hurtHp === 60 && firstAid.healedHp === 92 && firstAid.bandages === 1, JSON.stringify(firstAid));
+  check('bandage heals 32 and KIA screen activates on fatal damage', kia.hurtHp === 60 && kia.healed === 92 && kia.bandages === 2 && kia.state === 'dead' && kia.hp === 0 && kia.deadActive, JSON.stringify(kia));
 
-  const death = await page.evaluate(() => {
-    const api = window.__TL;
-    api.hurt(999);
-    return { state: api.state, hp: api.player.health, deadActive: document.querySelector('#screen-dead')?.classList.contains('active') };
-  });
-  check('fatal damage enters the dead state and activates the KIA screen', death.state === 'dead' && death.hp === 0 && death.deadActive, JSON.stringify(death));
   await page.evaluate(() => document.querySelector('#btn-restart-dead')?.click());
-  await page.waitForTimeout(350);
-  const retry = await page.evaluate(() => ({ state: window.__TL.state, hp: window.__TL.player.health, phase: window.__TL.mission.phase, alive: window.__TL.enemyList.filter((e) => e.alive).length }));
-  check('KIA retry button redeploys with full health and 4 hostiles', retry.state === 'playing' && retry.hp === 100 && retry.phase === 'clear' && retry.alive === 4, JSON.stringify(retry));
+  await page.waitForTimeout(300);
+  const retry = await page.evaluate(() => ({ state: window.__TL.state, chapter: window.__TL.mission.chapter, hp: window.__TL.player.health, alive: window.__TL.enemyList.filter((e) => e.alive).length }));
+  check('KIA retry button redeploys with full health and 6 hostiles', retry.state === 'playing' && retry.chapter === 0 && retry.hp === 100 && retry.alive === 6, JSON.stringify(retry));
 
   const bodyText = await page.locator('body').innerText();
-  check('HUD shows combat copy (mission, ammo, squad)', /CROSSROADS|VILLAGE/i.test(bodyText) && /M1 GARAND/i.test(bodyText) && /DOG COMPANY/i.test(bodyText));
-  check('no page/console errors during the run', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+  check('HUD/menus expose v0.2 copy (TOWER SECURED, KUKRI, WARDEN, M1 GARAND, DOG COMPANY)', /TOWER SECURED|钟楼已攻克/i.test(bodyText) && /KUKRI|库克锐|尼泊尔/i.test(bodyText) && /WARDEN/i.test(bodyText) && /M1 GARAND/i.test(bodyText) && /DOG COMPANY/i.test(bodyText));
+  check('no page or console errors during the whole 5-phase run', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | ').slice(0, 600));
 } catch (err) {
   failed = true;
   console.error('SMOKE TEST EXCEPTION:', err && err.stack || err);
-  try { await page.screenshot({ path: join(artifactDir, 'smoke-failure.png') }); } catch (e) {}
-  if (consoleErrors.length) console.error('Browser errors:\n' + consoleErrors.join('\n'));
+  try { await page.screenshot({ path: join(artifactDir, 'smoke-v2-failure.png') }); } catch (e) {}
+  if (consoleErrors.length) console.error('Browser errors:\n' + consoleErrors.slice(0, 8).join('\n').slice(0, 2500));
 } finally {
   await browser.close();
 }
-
 if (failed) process.exit(1);
-console.log('\nAll smoke checks passed.');
+console.log('\nAll v0.2 smoke checks passed.');

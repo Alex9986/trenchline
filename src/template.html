@@ -18,31 +18,41 @@
        ============================================================ -->
   <div class="hud" id="hud" aria-hidden="true">
 
-    <!-- top-left : mission card -->
-    <section class="mission panel cut" id="mission-card" data-phase="clear" aria-label="Mission objectives">
+    <!-- top-left : mission card (v0.2 — generic campaign state, 3–5 objective rows) -->
+    <section class="mission panel cut" id="mission-card" aria-label="Mission objectives">
       <span class="tape tape-mission"></span>
       <span class="pin pin-tl"></span><span class="pin pin-br"></span>
       <div class="kicker">
         <i></i><span>TRENCHLINE // OPERATION IRONVEIL</span><span class="kicker-date">26 OCT 1944</span>
       </div>
-      <span class="stamp" id="mission-phase">PHASE 01 / 03</span>
-      <h1 id="mission-title">CLEAR THE LOWER <br>VILLAGE</h1>
-      <div class="sub" id="mission-sub">Push through the lower village. Break the outer line.</div>
+      <span class="stamp" id="mission-phase">PHASE 01 / 05</span>
+      <h1 id="mission-title">CLEAR THE LOWER VILLAGE</h1>
+      <div class="sub" id="mission-sub">Push through the village. Break the outer picket.</div>
       <div class="objectives" id="mission-objectives">
         <div class="objective-row active" data-obj="0">
-          <span class="box">01</span><span class="obj-label">Clear the lower village</span><em>ACTIVE · 0 / 4</em>
+          <span class="box">01</span><span class="obj-label">Clear the lower village</span><em>0 / 6 HOSTILES</em>
         </div>
         <div class="objective-row" data-obj="1">
-          <span class="box"></span><span class="obj-label">Take the church ridge</span><em>PENDING</em>
+          <span class="box"></span><span class="obj-label">Take Market Square</span><em>PENDING</em>
         </div>
         <div class="objective-row" data-obj="2">
-          <span class="box"></span><span class="obj-label">Hold until relief arrives</span><em>PENDING</em>
+          <span class="box"></span><span class="obj-label">Break the outer line</span><em>PENDING</em>
+        </div>
+        <div class="objective-row" data-obj="3">
+          <span class="box"></span><span class="obj-label">Take the church ridge</span><em>PENDING</em>
+        </div>
+        <div class="objective-row" data-obj="4">
+          <span class="box"></span><span class="obj-label">Storm the clock tower</span><em>PENDING</em>
         </div>
       </div>
       <div class="mission-live">
         <span class="live-hostiles"><i class="live-dot"></i>HOSTILES <b id="mission-hostiles">--</b></span>
-        <span>KILLS <b id="mission-kills">00</b><span class="slash">/</span><b id="mission-total">00</b></span>
+        <span>KILLS <b id="mission-kills">00</b><span class="slash">/</span><b id="mission-quota">00</b></span>
         <span class="live-sector">SECTOR 14-K</span>
+      </div>
+      <div class="mission-endnote">
+        <span>END STATE // <b>TOWER SECURED</b></span>
+        <span>FINAL TARGET // <b>WARDEN</b></span>
       </div>
     </section>
 
@@ -67,6 +77,19 @@
         <path class="mute-slash" d="M4.6 4.6l14.8 14.8"/>
       </svg>
       <span id="mute-text">AUDIO ON</span>
+    </div>
+
+    <!-- boss health bar : just below the compass, only while a boss is alive -->
+    <div class="boss-bar" id="boss-bar" aria-label="Boss health">
+      <div class="boss-top">
+        <span class="boss-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2l7 10-7 10-7-10z"/><path d="M12 8v8M8 12h8"/></svg></span>
+        <span class="boss-name" id="boss-name">WARDEN</span>
+        <span class="boss-title" id="boss-title">钟楼守备官 · CLOCK TOWER WARDEN</span>
+        <span class="boss-phase" id="boss-phase">PHASE 01</span>
+        <span class="boss-pct" id="boss-pct">100%</span>
+      </div>
+      <div class="boss-track"><i id="boss-fill"></i><span class="boss-ticks"></span></div>
+      <div class="boss-foot"><span>PRIORITY TARGET // 优先目标</span><span>KILL THE WARDEN</span></div>
     </div>
 
     <!-- top-right : squad roster -->
@@ -129,19 +152,29 @@
         </svg>
       </div>
       <div class="gear">
-        <span><kbd>Q</kbd>BANDAGE <b>×<span id="bandage-count">2</span></b></span>
+        <span><kbd>Q</kbd>BANDAGE <b>×<span id="bandage-count">3</span><span class="band-max">/<span id="bandage-max">3</span></span></b></span>
         <span><kbd>M</kbd>AUDIO <b id="audio-mini">ON</b></span>
         <span class="gear-state" id="gear-state">IN COMBAT</span>
       </div>
     </section>
 
-    <!-- bottom-right : M1 Garand ammo card -->
+    <!-- bottom-right : weapon slots 1 / 2 / 3 -->
+    <div class="loadout" id="loadout" aria-label="Weapon slots">
+      <span class="loadout-cap">LOADOUT</span>
+      <div class="loadout-slots" id="loadout-slots">
+        <span class="loadout-slot active" data-slot="1"><kbd>1</kbd><span class="ls-name">M1</span></span>
+        <span class="loadout-slot" data-slot="2"><kbd>2</kbd><span class="ls-name">M1911</span></span>
+        <span class="loadout-slot" data-slot="3"><kbd>3</kbd><span class="ls-name">KUKRI</span><span class="ls-melee">近战</span></span>
+      </div>
+    </div>
+
+    <!-- bottom-right : active weapon / ammo card -->
     <section class="ammo" id="ammo-card" aria-label="Ammunition">
       <div class="box"></div>
       <div class="in">
         <span class="tape tape-ammo"></span>
-        <div class="head"><span>M1 GARAND</span><em>SEMI</em></div>
-        <div class="count"><strong id="ammo-clip">08</strong><span>/ <b id="ammo-reserve">48</b></span></div>
+        <div class="head"><span id="ammo-name">M1 GARAND</span><em id="ammo-mode">SEMI</em></div>
+        <div class="count"><strong id="ammo-clip">08</strong><span id="ammo-reserve-wrap">/ <b id="ammo-reserve">48</b></span></div>
         <div class="clip" id="ammo-pips" aria-hidden="true">
           <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
         </div>
@@ -152,10 +185,12 @@
             <span class="rl-track"><i id="reload-fill"></i></span>
             <span class="rl-pct" id="reload-pct">0%</span>
           </span>
+          <span class="melee-live"><i class="melee-mark"></i>MELEE · 近战</span>
         </div>
         <div class="foot">
           <span class="gren">FRAG <b>×1</b></span>
-          <span class="cal">.30-06 SPRINGFIELD <b>· M1</b></span>
+          <span class="cal" id="ammo-cal">.30-06 SPRINGFIELD <b>· M1</b></span>
+          <span class="switch-hint" id="ammo-switch-hint" aria-label="[1][2][3] 切枪"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>切枪</span></span>
         </div>
       </div>
     </section>
@@ -193,19 +228,29 @@
       </div>
     </div>
 
-    <!-- lower-centre : persistent capture / hold objective bar -->
+    <!-- centre-lower : tactical resupply prompt (above the objective bar) -->
+    <div class="prompt" id="prompt" role="status" aria-live="polite">
+      <div class="prompt-key"><kbd id="prompt-key">E</kbd></div>
+      <div class="prompt-body">
+        <div class="prompt-title" id="prompt-title">补充弹药与绷带</div>
+        <div class="prompt-sub"><span id="prompt-subtitle">MARKET CACHE · 2.1M</span><span class="prompt-dot">·</span><span class="prompt-state" id="prompt-state">READY</span></div>
+        <div class="prompt-track"><i id="prompt-fill"></i></div>
+      </div>
+    </div>
+
+    <!-- lower-centre : generic mission bar (capture / hold / hunt / boss) -->
     <div class="objective-bar" id="objective-bar" aria-live="polite">
       <div class="obj-top">
-        <span class="obj-kicker"><i></i><span id="objective-mode">OBJECTIVE // CHURCH RIDGE</span></span>
-        <span class="obj-eta" id="objective-eta">ZONE // OUT</span>
+        <span class="obj-kicker"><i></i><span id="objective-mode">OBJECTIVE // MARKET SQUARE</span></span>
+        <span class="obj-eta" id="objective-eta">HOLDING THE SQUARE</span>
       </div>
       <div class="obj-main">
         <span class="obj-dia"></span>
-        <b id="objective-label">TAKING THE RIDGE</b>
-        <span class="obj-value" id="objective-value">0%</span>
+        <b id="objective-label">CAPTURE THE SQUARE</b>
+        <span class="obj-value" id="objective-value">42%</span>
       </div>
       <div class="obj-track"><i id="objective-fill"></i><span class="obj-ticks"></span></div>
-      <div class="obj-sub" id="objective-sub">STAY IN THE ZONE TO CAPTURE</div>
+      <div class="obj-sub" id="objective-sub">HOLD THE ZONE — CLEARING THE SQUARE</div>
     </div>
 
     <!-- bottom-centre : neutralisation report -->
@@ -417,16 +462,21 @@
         <div class="menu-main">
           <div class="menu-kicker"><i></i>OPERATION IRONVEIL<span>·</span>1944<span>·</span>VELA PASS<em>2 SECTION · DOG COMPANY</em></div>
           <h1 class="menu-title" aria-label="TRENCHLINE"><span>TRENCH</span><span class="title-line2">LINE<i class="title-dia"></i></span></h1>
-          <p class="menu-tagline">守住山脊，守住底线。<span>HOLD THE RIDGE. HOLD THE LINE.</span></p>
+          <p class="menu-tagline">从下村打到钟楼，守住最后一道防线。<span>FIVE STAGES. ONE LINE.</span></p>
+          <div class="menu-facts">
+            <span>10–15 分钟完整任务</span><i>·</i><span>5 个阶段</span><i>·</i><span>3 种武器</span><i>·</i><span>可补给</span>
+          </div>
           <div class="menu-rule"><i></i><span>MISSION BRIEF / 任务简报</span><i></i></div>
           <p class="menu-brief">
-            1944 年 10 月 26 日，韦拉山口。铁幕行动进入第三天——下村已经清空，但教堂山脊上的机枪仍在压制整条公路。带领 DOG COMPANY 二班穿过残垣，夺取山脊，并在增援抵达前守住十字路口。
-            <span>没有空中支援，没有退路。只有你和你的加兰德。</span>
+            1944 年 10 月 26 日，韦拉山口。铁幕行动进入第三天。从下村打到集市广场，突破主街防线，拿下教堂山脊——直到钟楼深处的守备官 WARDEN。五个阶段，一条血路。M1 加兰德、M1911 与库克锐随身待命，弹药与绷带可在补给箱补充。
+            <span>没有空中支援，没有退路。带上三把武器，把整条山脊拿回来。</span>
           </p>
           <ul class="menu-objectives" aria-label="Mission objectives">
-            <li><b>01</b><span>清空下村</span><em>CLEAR THE LOWER VILLAGE</em></li>
-            <li><b>02</b><span>夺取教堂山脊</span><em>TAKE THE CHURCH RIDGE</em></li>
-            <li><b>03</b><span>坚守至增援抵达</span><em>HOLD UNTIL RELIEF ARRIVES</em></li>
+            <li><b>01</b><span>下村</span><em>VILLAGE</em></li>
+            <li><b>02</b><span>集市广场</span><em>MARKET SQUARE</em></li>
+            <li><b>03</b><span>主街防线</span><em>MAIN STREET</em></li>
+            <li><b>04</b><span>教堂山脊</span><em>CHURCH RIDGE</em></li>
+            <li><b>05</b><span>钟楼决战</span><em>BELL TOWER</em></li>
           </ul>
           <div class="menu-actions">
             <button type="button" class="btn btn-deploy" id="btn-deploy" aria-label="部署 DEPLOY">
@@ -438,7 +488,7 @@
               <span class="btn-arrow" aria-hidden="true">▸</span>
             </button>
             <div class="menu-note">
-              <span><i class="note-dot"></i>代码生成的浏览器 FPS 原型 v0.1</span>
+              <span><i class="note-dot"></i>代码生成的浏览器 FPS 原型 v0.2</span>
               <span>点击部署后锁定鼠标 · 建议全屏游玩</span>
             </div>
           </div>
@@ -456,14 +506,17 @@
           <div class="key-grid">
             <div class="key-item"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="key-txt">移动<em>MOVE</em></span></div>
             <div class="key-item"><span class="keys"><kbd class="wide">MOUSE</kbd></span><span class="key-txt">瞄准<em>LOOK</em></span></div>
-            <div class="key-item"><span class="keys"><kbd class="wide">LMB</kbd></span><span class="key-txt">射击<em>FIRE</em></span></div>
+            <div class="key-item"><span class="keys"><kbd class="wide">LMB</kbd></span><span class="key-txt">攻击<em>ATTACK</em></span></div>
             <div class="key-item"><span class="keys"><kbd class="wide">RMB</kbd></span><span class="key-txt">机瞄<em>AIM SIGHTS</em></span></div>
-            <div class="key-item"><span class="keys"><kbd>R</kbd></span><span class="key-txt">装填<em>RELOAD</em></span></div>
+            <div class="key-item"><span class="keys"><kbd class="wide">SPACE</kbd></span><span class="key-txt">跳跃<em>JUMP</em></span></div>
             <div class="key-item"><span class="keys"><kbd>SHIFT</kbd></span><span class="key-txt">冲刺<em>SPRINT</em></span></div>
             <div class="key-item"><span class="keys"><kbd>C</kbd></span><span class="key-txt">蹲伏<em>CROUCH</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>R</kbd></span><span class="key-txt">装填<em>RELOAD</em></span></div>
+            <div class="key-item"><span class="keys"><kbd>E</kbd></span><span class="key-txt">补给<em>RESUPPLY</em></span></div>
             <div class="key-item"><span class="keys"><kbd>Q</kbd></span><span class="key-txt">绷带<em>BANDAGE</em></span></div>
             <div class="key-item"><span class="keys"><kbd>M</kbd></span><span class="key-txt">静音<em>MUTE</em></span></div>
             <div class="key-item"><span class="keys"><kbd>ESC</kbd></span><span class="key-txt">暂停<em>PAUSE</em></span></div>
+            <div class="key-item span2"><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span class="key-txt">主武器 · 副武器 · 库克锐<em>SWITCH WEAPON</em></span></div>
           </div>
           <div class="manual-foot">
             <span><i class="net-dot"></i>2 SECTION · DOG COMPANY</span>
@@ -490,10 +543,10 @@
           <div class="pause-symbol" aria-hidden="true"><i></i><i></i></div>
           <h2 class="result-title pause-title">PAUSED</h2>
           <div class="result-cn">战斗暂停</div>
-          <p class="result-sub">行动仍在继续。喘口气，检查弹药，然后回到山脊。</p>
+          <p class="result-sub">行动仍在继续。五段血路才走了一半——检查 1 / 2 / 3 三个武器槽，再回到山脊。</p>
           <div class="result-rule"><i></i><span>QUICK REFERENCE / 快速参考</span><i></i></div>
           <div class="pause-keys">
-            <span><kbd>W A S D</kbd>移动</span><span><kbd>R</kbd>装填</span><span><kbd>Q</kbd>绷带</span><span><kbd>M</kbd>静音</span><span><kbd>ESC</kbd>继续</span>
+            <span><kbd>W A S D</kbd>移动</span><span><kbd>SPACE</kbd>跳跃</span><span><kbd>1 2 3</kbd>切枪</span><span><kbd>R</kbd>装填</span><span><kbd>E</kbd>补给</span><span><kbd>Q</kbd>绷带</span><span><kbd>ESC</kbd>继续</span>
           </div>
           <div class="result-actions">
             <button type="button" class="btn btn-primary" id="btn-resume" aria-label="继续战斗 RESUME">
@@ -520,7 +573,7 @@
           </div>
           <h2 class="result-title dead-title">KILLED IN ACTION</h2>
           <div class="result-cn">你倒下了</div>
-          <p class="result-sub">韦拉山口仍在前方。DOG COMPANY 需要你重新站起来。</p>
+          <p class="result-sub">韦拉山口仍在前方。钟楼里的 WARDEN 还在等你——DOG COMPANY 需要你重新站起来。</p>
           <div class="stats-grid" id="stats-dead" data-stats="dead" aria-label="Casualty statistics">
             <div class="stat"><span class="stat-label">KILLS<em>击杀</em></span><b class="stat-value" data-stat="kills">—</b></div>
             <div class="stat"><span class="stat-label">SCORE<em>战功</em></span><b class="stat-value" data-stat="score">—</b></div>
@@ -535,7 +588,7 @@
               <span class="btn-arrow" aria-hidden="true">▸</span>
             </button>
           </div>
-          <div class="result-tip">所有进度将重置 · 重新空降下村</div>
+          <div class="result-tip">所有进度将重置 · 五阶段任务从头开始</div>
         </div>
       </section>
 
@@ -556,9 +609,9 @@
               <path d="M48 126h44" stroke="currentColor" stroke-width="1.4" opacity=".65"/>
             </svg>
           </div>
-          <h2 class="result-title victory-title">CROSSROADS SECURED</h2>
-          <div class="result-cn">山脊已守住</div>
-          <p class="result-sub">增援抵达。韦拉山口重新回到盟军手中——干得漂亮，MILLER 中士。</p>
+          <h2 class="result-title victory-title" id="victory-title">TOWER SECURED</h2>
+          <div class="result-cn" id="victory-cn">钟楼已攻克</div>
+          <p class="result-sub" id="victory-sub">WARDEN 倒下，钟楼归于寂静。五段血路走完——干得漂亮，MILLER 中士。</p>
           <div class="stats-grid" id="stats-victory" data-stats="victory" aria-label="Mission statistics">
             <div class="stat"><span class="stat-label">KILLS<em>击杀</em></span><b class="stat-value" data-stat="kills">—</b></div>
             <div class="stat"><span class="stat-label">SCORE<em>战功</em></span><b class="stat-value" data-stat="score">—</b></div>
@@ -573,7 +626,7 @@
               <span class="btn-arrow" aria-hidden="true">▸</span>
             </button>
           </div>
-          <div class="result-tip">山脊不会自己守住。再来一次？</div>
+          <div class="result-tip">五个阶段 · 三种武器 · 一条血路。再来一次？</div>
           <div class="victory-stamp" aria-hidden="true">MISSION <i>·</i> COMPLETE</div>
         </div>
       </section>

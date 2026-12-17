@@ -1,132 +1,193 @@
-// TRENCHLINE v0.1 — main game loop, player, shooting and mission logic.
+// TRENCHLINE v0.2 — five-chapter campaign, three weapon slots, jumping, resupply & Boss.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { buildWorld } from './world.js';
 import { createWeapon } from './weapon.js';
 import { EnemyManager } from './enemies.js';
 import { HUD } from './hud.js';
 import { AudioEngine } from './audio.js';
+import { createPostFX } from './postfx.js';
 
 const VIRTUAL_W = 1920;
 const VIRTUAL_H = 1080;
+const SWITCH_TIME = 0.36;
+const SUPPLY_COOLDOWN = 35;
+const SUPPLY_RADIUS = 2.6;
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
-const LOW_QUALITY = params.get('quality') === 'low';
+const QUALITY_PARAM = params.get('quality');
+function probeGPU() {
+  // Pick a safe default for integrated graphics before creating the real renderer.
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return { name: 'unknown', integrated: false };
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    return { name, integrated: /Intel|UHD|Iris|HD Graphics|Mali|Adreno|PowerVR/i.test(name) };
+  } catch (err) {
+    return { name: 'unknown', integrated: false };
+  }
+}
+const GPU_PROBE = probeGPU();
+const AUTO_LOW = QUALITY_PARAM === null && GPU_PROBE.integrated;
+const LOW_QUALITY = QUALITY_PARAM === 'low' || AUTO_LOW;
+const MSAA = params.has('msaa') ? Number(params.get('msaa')) : 4;
 
 const canvas = document.getElementById('game');
 if (!canvas) throw new Error('TRENCHLINE: #game canvas is missing.');
 
-// ------------------------------------------------------------------ renderer
+// ---------------------------------------------------------------- renderer / scene
 const renderer = new THREE.WebGLRenderer({
-  canvas,
-  antialias: !LOW_QUALITY,
-  powerPreference: 'high-performance',
-  stencil: false,
+  canvas, antialias: !LOW_QUALITY, powerPreference: 'high-performance', stencil: false,
 });
 renderer.setPixelRatio(LOW_QUALITY ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.04;
+renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = !LOW_QUALITY;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.04, 360);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.04, 420);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-// ------------------------------------------------------------------ modules
+// ---------------------------------------------------------------- modules
 const world = buildWorld(scene, renderer, { lowQuality: LOW_QUALITY });
 const weapon = createWeapon(camera, { lowQuality: LOW_QUALITY });
 const hud = new HUD();
 const audio = new AudioEngine();
+const postfx = createPostFX(renderer, scene, camera, { lowQuality: LOW_QUALITY, msaa: Number.isFinite(MSAA) ? MSAA : 4 });
 
-const limits = world.limits || { minX: -7.15, maxX: 7.15, minZ: -61, maxZ: 31.5 };
-const zone = world.zone || { x: 0, z: -45.5, radius: 6 };
-const spawnPoints = world.spawnPoints || {
-  initial: [{ x: -2, z: 4 }, { x: 3, z: -8 }, { x: -2, z: -17 }, { x: 3, z: -25 }],
-  ridge: [{ x: 1, z: -42 }, { x: -3, z: -47 }],
-  holdWaves: [
-    [{ x: -5, z: -56 }, { x: 5, z: -56 }, { x: 0, z: -56 }],
-    [{ x: -5, z: -56 }, { x: 5, z: -56 }, { x: 0, z: -56 }],
-  ],
+const limits = world.limits || { minX: -27, maxX: 27, minZ: -84, maxZ: 72 };
+const zones = world.zones || { market: { x: 0, z: 18, radius: 8 }, ridge: { x: 0, z: -42.5, radius: 7.2 }, tower: { x: 0, z: -66, radius: 5.8 } };
+const startPoint = world.start || { x: 0, z: 64 };
+const supplyPoints = world.supplyPoints || [];
+const zoneCompat = zones.ridge;
+const ZONE_LABELS = {
+  market: { name: 'MARKET SQUARE', short: 'SQUARE' },
+  ridge: { name: 'CHURCH RIDGE', short: 'RIDGE' },
+  tower: { name: 'CLOCK TOWER', short: 'NAVE' },
 };
 
-// ------------------------------------------------------------------ state
-const player = {
-  position: new THREE.Vector3(0, 0, 27.5),
-  eye: new THREE.Vector3(0, 1.68, 27.5),
-  velocity: new THREE.Vector3(),
-  yaw: 0,
-  pitch: -0.025,
-  fov: 70,
-  roll: 0,
-  crouch: false,
-  crouchBlend: 0,
-  sprinting: false,
-  ads: false,
-  alive: true,
-  health: 100,
-  maxHealth: 100,
-  bandages: 2,
-  lastDamage: -99,
-  bobT: 0,
-  stepDist: 0,
-  recoilPitch: 0,
-  recoilYaw: 0,
-  shake: 0,
-  rollTarget: 0,
-  reloading: false,
-  reloadT: 0,
-  reloadTime: 1.9,
-  clip: 8,
-  clipSize: 8,
-  reserve: 48,
-  fireCooldown: 0,
-  bandageLock: 0,
-  shots: 0,
-  hits: 0,
-  headshots: 0,
-  kills: 0,
-  score: 0,
-  lookDX: 0,
-  lookDY: 0,
+// ---------------------------------------------------------------- weapon & chapter data
+const WEAPON_DEFS = {
+  1: {
+    slot: 1, type: 'rifle', name: 'M1 GARAND', shortName: 'M1', melee: false,
+    clipSize: 8, reserveMax: 64, reserveStart: 48, fireCooldown: 0.285, reloadTime: 2.0,
+    adsFov: 50, hipFov: 72, spreadHip: 0.006, spreadAds: 0.0012, spreadMove: 0.009,
+    recoilPitch: 0.0140, recoilYaw: 0.008, damage: { head: 150, body: 58, legs: 34 }, range: 190,
+    falloffStart: 0, falloffEnd: 1, minFactor: 1,
+  },
+  2: {
+    slot: 2, type: 'pistol', name: 'M1911', shortName: 'M1911', melee: false,
+    clipSize: 7, reserveMax: 49, reserveStart: 35, fireCooldown: 0.18, reloadTime: 1.55,
+    adsFov: 58, hipFov: 72, spreadHip: 0.010, spreadAds: 0.003, spreadMove: 0.011,
+    recoilPitch: 0.010, recoilYaw: 0.007, damage: { head: 100, body: 44, legs: 26 }, range: 95,
+    falloffStart: 22, falloffEnd: 55, minFactor: 0.55,
+  },
+  3: {
+    slot: 3, type: 'kukri', name: 'KUKRI', shortName: 'KUKRI', melee: true,
+    clipSize: 0, reserveMax: 0, reserveStart: 0, fireCooldown: 0.52, reloadTime: 0,
+    adsFov: 72, hipFov: 72, spreadHip: 0, spreadAds: 0, spreadMove: 0,
+    recoilPitch: 0.004, recoilYaw: 0.004, damage: { head: 160, body: 130, legs: 100 }, range: 2.9, arcCos: 0.42,
+  },
 };
+const WEAPON_ORDER = ['rifle', 'pistol', 'kukri'];
 
-let state = 'menu';
-let time = 0;
-let mission = makeMission(4);
-let debugInvulnerable = false;
-let hudTimer = 0;
-let lockAcquired = false;
-let lastHudHealth = -1;
-let lastHudClip = -1;
+const CHAPTERS = [
+  {
+    id: 'village', row: 'Clear the lower village', title: 'CLEAR THE LOWER VILLAGE',
+    subtitle: 'Push through the village. Break the outer picket.',
+    introSub: 'SIX HOSTILES HOLD THE LOWER VILLAGE — CHECK THE SIDE ALLEYS', quota: 6, zone: null,
+  },
+  {
+    id: 'market', row: 'Take Market Square', title: 'CAPTURE MARKET SQUARE',
+    subtitle: 'Break the outer line. Seize the square.',
+    introSub: 'HOLD THE SQUARE · WATCH THE SIDE CACHES FOR RESUPPLY',
+    quota: 10, zone: 'market', captureTime: 16, holdTime: 24, waveTimes: [4, 12],
+    capLabel: 'CAPTURE THE SQUARE', holdLabel: 'HOLD THE SQUARE',
+  },
+  {
+    id: 'street', row: 'Break the outer line', title: 'BREAK THE OUTER LINE',
+    subtitle: 'Fight up the main street. Keep moving.',
+    introSub: 'SIX RIFLEMEN HOLD THE MAIN STREET — USE THE WRECKED TANK FOR COVER', quota: 6, zone: null,
+  },
+  {
+    id: 'ridge', row: 'Take the church ridge', title: 'TAKE THE CHURCH RIDGE',
+    subtitle: 'Take the high ground. Hold it against the counter-attack.',
+    introSub: 'THREE GUARDS HOLD THE RIDGE — THE CEMETERY IS EXPOSED', quota: 9, zone: 'ridge',
+    captureTime: 18, holdTime: 30, waveTimes: [5, 15], capLabel: 'CAPTURE THE RIDGE', holdLabel: 'HOLD THE RIDGE',
+  },
+  {
+    id: 'tower', row: 'Storm the clock tower', title: 'STORM THE CLOCK TOWER',
+    subtitle: 'Kill the Warden. Secure the nave before relief arrives.',
+    introSub: 'THE WARDEN HOLDS THE ALTAR — ELITES IN THE NAVE', quota: 9, zone: 'tower',
+    captureTime: 20, holdTime: 20, waveTimes: [4], capLabel: 'SECURE THE ALTAR', holdLabel: 'HOLD THE NAVE',
+  },
+];
+// Derive exact quotas from the spawn layout returned by the world module.
+(function deriveQuotas() {
+  const sp = world.spawnPoints || {};
+  const sum = (a) => Array.isArray(a) ? a.reduce((n, w) => n + (Array.isArray(w) ? w.length : 1), 0) : 0;
+  if (sp.village) CHAPTERS[0].quota = sp.village.length;
+  if (sp.marketDefenders) CHAPTERS[1].quota = sp.marketDefenders.length + sum(sp.marketWaves);
+  if (sp.street) CHAPTERS[2].quota = sp.street.length;
+  if (sp.ridgeDefenders) CHAPTERS[3].quota = sp.ridgeDefenders.length + sum(sp.ridgeWaves);
+  if (sp.towerElites) CHAPTERS[4].quota = sp.towerElites.length + 1 + ((sp.towerWave || []).length);
+})();
 
-function makeMission(clearTotal = 4) {
+// ---------------------------------------------------------------- player state
+function makeSlots() {
   return {
-    phase: 'clear',
-    kills: 0,
-    clearKills: 0,
-    clearTotal,
-    capture: 0,
-    captureTime: 18,
-    holdTime: 30,
-    holdTotal: 30,
-    contested: false,
-    inZone: false,
-    waveIndex: 0,
-    elapsed: 0,
+    rifle: { clip: WEAPON_DEFS[1].clipSize, reserve: WEAPON_DEFS[1].reserveStart, reloading: false, reloadT: 0, reloadTime: WEAPON_DEFS[1].reloadTime },
+    pistol: { clip: WEAPON_DEFS[2].clipSize, reserve: WEAPON_DEFS[2].reserveStart, reloading: false, reloadT: 0, reloadTime: WEAPON_DEFS[2].reloadTime },
+    kukri: { reloading: false, reloadT: 0, reloadTime: 0 },
   };
 }
 
+const player = {
+  position: new THREE.Vector3(startPoint.x, 0, startPoint.z),
+  eye: new THREE.Vector3(startPoint.x, 1.68, startPoint.z),
+  velocity: new THREE.Vector3(),
+  y: 0, vy: 0, grounded: true, landDip: 0,
+  yaw: 0, pitch: -0.028, fov: 72, roll: 0, rollTarget: 0,
+  crouch: false, crouchBlend: 0, sprinting: false, ads: false, alive: true,
+  health: 100, maxHealth: 100, bandages: 3, maxBandages: 3, lastDamage: -99,
+  bobT: 0, stepDist: 0, recoilPitch: 0, recoilYaw: 0, shake: 0,
+  fireCooldown: 0, bandageLock: 0, activeSlot: 1, switching: 0, meleeCombo: 0,
+  slots: makeSlots(), shots: 0, hits: 0, headshots: 0, kills: 0, score: 0,
+  lookDX: 0, lookDY: 0,
+};
+
+function makeMission() {
+  return {
+    chapter: 0, stage: 'clear', kills: 0, chapterKills: 0, quota: CHAPTERS[0].quota,
+    capture: 0, captureTime: 16, holdTime: 24, holdTotal: 24, waveIndex: 0,
+    contested: false, inZone: false, activeZone: null, elapsed: 0,
+    supplyCooldown: supplyPoints.map(() => 0), resupplyUses: 0,
+  };
+}
+
+let state = 'menu';
+let time = 0;
+let mission = makeMission();
+let debugInvulnerable = false;
+let hudTimer = 0;
+let lockAcquired = false;
+let lockAcquiredAt = 0;
+let lastMouseEventAt = 0;
+let pauseTipHTML = '';
+let pauseTipTimer = 0;
+let damageFx = 0;
+let flashFx = 0;
+let musicIntensity = -1;
 const keys = Object.create(null);
 
-// ------------------------------------------------------------------ particles & tracers
+// ---------------------------------------------------------------- light-weight effects
 function makeDotTexture(size = 64) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -143,15 +204,12 @@ function makeDotTexture(size = 64) {
 }
 
 class TracerPool {
-  constructor(parent, count = 18) {
+  constructor(parent, count = 22) {
     this.items = [];
     for (let i = 0; i < count; i++) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: 0xffdf9d, transparent: true, opacity: 0, depthWrite: false,
-        blending: THREE.AdditiveBlending, toneMapped: false,
-      });
+      const mat = new THREE.LineBasicMaterial({ color: 0xffdf9d, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
       const line = new THREE.Line(geo, mat);
       line.visible = false;
       line.frustumCulled = false;
@@ -182,13 +240,11 @@ class TracerPool {
       }
     }
   }
-  clear() {
-    for (const it of this.items) { it.life = 0; it.line.visible = false; }
-  }
+  clear() { for (const it of this.items) { it.life = 0; it.line.visible = false; } }
 }
 
 class ImpactBursts {
-  constructor(parent, count = 10) {
+  constructor(parent, count = 12) {
     this.tex = makeDotTexture();
     this.bursts = [];
     for (let i = 0; i < count; i++) {
@@ -196,10 +252,7 @@ class ImpactBursts {
       const geo = new THREE.BufferGeometry();
       const pos = new Float32Array(n * 3);
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const mat = new THREE.PointsMaterial({
-        map: this.tex, color: 0xcdb58c, size: 0.11, transparent: true, opacity: 0,
-        depthWrite: false, sizeAttenuation: true, toneMapped: false,
-      });
+      const mat = new THREE.PointsMaterial({ map: this.tex, color: 0xcdb58c, size: 0.11, transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true, toneMapped: false });
       const points = new THREE.Points(geo, mat);
       points.frustumCulled = false;
       points.visible = false;
@@ -249,91 +302,31 @@ class ImpactBursts {
       if (b.life <= 0) b.points.visible = false;
     }
   }
-  clear() {
-    for (const b of this.bursts) { b.life = 0; b.points.visible = false; }
-  }
+  clear() { for (const b of this.bursts) { b.life = 0; b.points.visible = false; } }
 }
 
-const tracers = new TracerPool(scene, 20);
-const impacts = new ImpactBursts(scene, 10);
+const tracers = new TracerPool(scene, 22);
+const impacts = new ImpactBursts(scene, 12);
 
-// ------------------------------------------------------------------ enemies
+// ---------------------------------------------------------------- enemies
 const enemies = new EnemyManager({
-  scene, colliders: world.colliders, zone, limits,
+  scene, colliders: world.colliders, zone: zoneCompat, limits, audio,
   getPlayer: () => ({
     position: player.position, eye: player.eye, velocity: player.velocity,
     crouch: player.crouchBlend > 0.55, sprinting: player.sprinting, ads: player.ads, alive: player.alive,
   }),
-  audio,
   onEnemyKilled: handleEnemyKilled,
   onPlayerDamaged: (amount, enemy) => damagePlayer(amount, enemy),
   onEnemyFired: handleEnemyFired,
 });
 
-// ------------------------------------------------------------------ post-processing
-const GradeShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    time: { value: 0 },
-    damage: { value: 0 },
-    hitFlash: { value: 0 },
-  },
-  vertexShader: /* glsl */`
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */`
-    varying vec2 vUv;
-    uniform sampler2D tDiffuse;
-    uniform float time;
-    uniform float damage;
-    uniform float hitFlash;
-    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
-    void main() {
-      vec2 c = vUv - 0.5;
-      float r2 = dot(c, c);
-      vec2 dir = c * (0.0007 + r2 * 0.0028);
-      vec3 col;
-      col.r = texture2D(tDiffuse, vUv + dir).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv - dir).b;
-      // warm, slightly desaturated field photograph look
-      float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 0.88);
-      col = mix(col, col * vec3(1.065, 1.0, 0.90), 0.55);
-      col = (col - 0.5) * 1.07 + 0.5;
-      // animated film grain
-      float n = hash(floor(vUv * vec2(1280.0, 720.0)) + vec2(fract(time * 12.3) * 17.0, fract(time * 7.7) * 31.0)) - 0.5;
-      float flicker = (hash(vec2(floor(time * 24.0), 3.7)) - 0.5) * 0.012;
-      col += n * (0.062 + damage * 0.02) + flicker;
-      // vignette
-      float vig = smoothstep(0.86, 0.28, length(c * vec2(1.15, 1.0)));
-      col *= mix(0.68, 1.0, vig);
-      // pain / hit feedback at the edges
-      col = mix(col, vec3(0.55, 0.14, 0.09), clamp(damage * 0.42 * smoothstep(0.21, 0.72, length(c)), 0.0, 0.55));
-      col += vec3(0.35, 0.24, 0.12) * hitFlash * 0.08;
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-    }
-  `,
-};
+// ---------------------------------------------------------------- helpers
+const activeDef = () => WEAPON_DEFS[player.activeSlot];
+const activeGun = () => player.slots[activeDef().type];
+const bossAlive = () => enemies.list.some((e) => e.alive && e.isBoss);
+const bearingNow = () => ((THREE.MathUtils.radToDeg(-player.yaw) % 360) + 360) % 360;
+const clampNum = (v, a, b) => Math.max(a, Math.min(b, v));
 
-let composer = null;
-let bloomPass = null;
-let gradePass = null;
-if (!LOW_QUALITY) {
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.62, 0.86);
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-  gradePass = new ShaderPass(GradeShader);
-  composer.addPass(gradePass);
-}
-
-// ------------------------------------------------------------------ player helpers
 function collisionAt(x, z) {
   if (x < limits.minX || x > limits.maxX || z < limits.minZ || z > limits.maxZ) return true;
   const r = 0.36;
@@ -345,15 +338,9 @@ function collisionAt(x, z) {
 
 function movePlayer(dx, dz) {
   const nx = player.position.x + dx;
-  if (!collisionAt(nx, player.position.z)) player.position.x = nx;
-  else player.velocity.x = 0;
+  if (!collisionAt(nx, player.position.z)) player.position.x = nx; else player.velocity.x = 0;
   const nz = player.position.z + dz;
-  if (!collisionAt(player.position.x, nz)) player.position.z = nz;
-  else player.velocity.z = 0;
-}
-
-function currentBearing() {
-  return ((THREE.MathUtils.radToDeg(-player.yaw) % 360) + 360) % 360;
+  if (!collisionAt(player.position.x, nz)) player.position.z = nz; else player.velocity.z = 0;
 }
 
 function applyCameraPose(dt = 0, extraShake = true) {
@@ -361,14 +348,9 @@ function applyCameraPose(dt = 0, extraShake = true) {
   const shakeX = extraShake ? Math.sin(time * 47.3) * 0.012 * sh : 0;
   const shakeY = extraShake ? Math.sin(time * 39.1 + 1.4) * 0.014 * sh : 0;
   camera.position.copy(player.eye);
-  camera.rotation.set(
-    player.pitch + player.recoilPitch + shakeX,
-    player.yaw + player.recoilYaw + shakeY,
-    player.roll + (extraShake ? Math.sin(time * 33.0) * 0.008 * sh : 0)
-  );
-
-  // FOV
-  const targetFov = state === 'menu' ? 61 : (player.ads && !player.reloading ? 52 : 70);
+  camera.rotation.set(player.pitch + player.recoilPitch + shakeX, player.yaw + player.recoilYaw + shakeY, player.roll + (extraShake ? Math.sin(time * 33.0) * 0.008 * sh : 0));
+  const def = activeDef();
+  const targetFov = state === 'menu' ? 61 : (player.ads && !def.melee ? def.adsFov : 72);
   const k = dt > 0 ? 1 - Math.exp(-11 * dt) : 1;
   player.fov += (targetFov - player.fov) * k;
   if (Math.abs(camera.fov - player.fov) > 0.005) {
@@ -378,22 +360,76 @@ function applyCameraPose(dt = 0, extraShake = true) {
   camera.updateMatrixWorld(true);
 }
 
+function resetPlayer() {
+  player.position.set(startPoint.x, 0, startPoint.z);
+  player.eye.set(startPoint.x, 1.68, startPoint.z);
+  player.velocity.set(0, 0, 0);
+  player.y = 0; player.vy = 0; player.grounded = true; player.landDip = 0;
+  player.yaw = 0; player.pitch = -0.028; player.fov = state === 'menu' ? 61 : 72; player.roll = 0; player.rollTarget = 0;
+  player.crouch = false; player.crouchBlend = 0; player.sprinting = false; player.ads = false; player.alive = true;
+  player.health = 100; player.maxHealth = 100; player.bandages = 3; player.maxBandages = 3; player.lastDamage = -99;
+  player.bobT = 0; player.stepDist = 0; player.recoilPitch = 0; player.recoilYaw = 0; player.shake = 0;
+  player.fireCooldown = 0; player.bandageLock = 0; player.activeSlot = 1; player.switching = 0; player.meleeCombo = 0;
+  player.slots = makeSlots();
+  player.shots = 0; player.hits = 0; player.headshots = 0; player.kills = 0; player.score = 0;
+  player.lookDX = 0; player.lookDY = 0;
+}
+
+function clearInputs() {
+  for (const k of Object.keys(keys)) keys[k] = false;
+  player.ads = false;
+}
+
+// ---------------------------------------------------------------- mouse look
+function applyLookDelta(rawDX, rawDY) {
+  const rx = Number(rawDX) || 0, ry = Number(rawDY) || 0;
+  // A pointer-lock recenter spike can arrive as one huge delta; reject it outright.
+  if (Math.abs(rx) > 300 || Math.abs(ry) > 300) return false;
+  const mx = clampNum(rx, -95, 95), my = clampNum(ry, -95, 95);
+  const def = activeDef();
+  const adsActive = player.ads && !def.melee && !player.slots[def.type].reloading;
+  const sens = adsActive ? 0.00145 : 0.00215;
+  player.yaw -= mx * sens;
+  player.pitch = clampNum(player.pitch - my * sens, -1.18, 1.18);
+  player.lookDX += mx;
+  player.lookDY += my;
+  return true;
+}
+
+// ---------------------------------------------------------------- jump / movement
+function tryJump() {
+  if (state !== 'playing' || !player.alive) return false;
+  if (!player.grounded || player.y > 0.002) return false;
+  player.crouch = false;
+  player.vy = 7.4;
+  player.grounded = false;
+  if (typeof audio.jump === 'function') audio.jump();
+  return true;
+}
+
 function updatePlayer(dt) {
   player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   player.bandageLock = Math.max(0, player.bandageLock - dt);
-
-  // reload timer
-  if (player.reloading) {
-    player.reloadT += dt;
-    if (player.reloadT >= player.reloadTime) finishReload();
+  if (player.switching > 0) player.switching = Math.max(0, player.switching - dt);
+  for (const type of ['rifle', 'pistol']) {
+    const st = player.slots[type];
+    if (st.reloading) {
+      st.reloadT += dt;
+      if (st.reloadT >= st.reloadTime) finishReload(type);
+    }
   }
-
+  const def = activeDef();
+  const gunState = activeGun();
   const wantsForward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const wantsRight = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   const movingInput = wantsForward !== 0 || wantsRight !== 0;
-  player.sprinting = !!(keys.ShiftLeft || keys.ShiftRight) && wantsForward > 0 && !player.crouch && !player.reloading && !player.ads;
-  const adsActive = player.ads && !player.reloading && !player.sprinting;
-  const speed = player.crouch ? 2.25 : player.sprinting ? 5.85 : adsActive ? 2.55 : 4.15;
+  const reloading = !def.melee && gunState.reloading;
+  player.sprinting = !!(keys.ShiftLeft || keys.ShiftRight) && wantsForward > 0 && !player.crouch && !reloading && !player.ads && player.switching <= 0.1;
+  const adsActive = player.ads && !def.melee && !reloading && !player.sprinting && player.switching <= 0;
+  let speed = def.melee ? 4.45 : (def.type === 'pistol' ? 4.3 : 4.15);
+  if (player.crouch) speed = 2.25;
+  else if (player.sprinting) speed = 5.95;
+  else if (adsActive) speed = def.type === 'pistol' ? 3.0 : 2.55;
 
   const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
   let dx = wantsRight * cy - wantsForward * sy;
@@ -401,19 +437,32 @@ function updatePlayer(dt) {
   const len = Math.hypot(dx, dz) || 1;
   dx = (dx / len) * speed;
   dz = (dz / len) * speed;
-  const lerp = 1 - Math.exp(-(movingInput ? 12 : 9) * dt);
-  player.velocity.x += ((movingInput ? dx : 0) - player.velocity.x) * lerp;
-  player.velocity.z += ((movingInput ? dz : 0) - player.velocity.z) * lerp;
+  const lerpK = 1 - Math.exp(-(movingInput ? (player.grounded ? 12 : 4.5) : 9) * dt);
+  player.velocity.x += ((movingInput ? dx : 0) - player.velocity.x) * lerpK;
+  player.velocity.z += ((movingInput ? dz : 0) - player.velocity.z) * lerpK;
   if (movingInput) movePlayer(player.velocity.x * dt, player.velocity.z * dt);
   else { player.velocity.x *= Math.exp(-6 * dt); player.velocity.z *= Math.exp(-6 * dt); }
 
-  // crouch blend
+  // Jump / gravity
+  if (!player.grounded || player.y > 0) {
+    player.vy -= 23.0 * dt;
+    player.y += player.vy * dt;
+    if (player.y <= 0) {
+      const impact = Math.max(0, -player.vy);
+      player.y = 0; player.vy = 0; player.grounded = true;
+      player.landDip = Math.min(0.12, 0.03 + impact * 0.010);
+      player.shake = Math.max(player.shake, Math.min(0.5, impact * 0.035));
+      if (typeof audio.land === 'function') audio.land(clampNum(impact / 8, 0.25, 1));
+    }
+  }
+  player.landDip *= Math.exp(-10 * dt);
   player.crouchBlend += ((player.crouch ? 1 : 0) - player.crouchBlend) * (1 - Math.exp(-10 * dt));
 
-  // head bob and footsteps
+  // Head bob / footsteps
   const planarSpeed = Math.hypot(player.velocity.x, player.velocity.z);
+  const groundedMove = player.grounded && planarSpeed > 0.5;
   const rate = player.sprinting ? 12.5 : player.crouch ? 7.0 : 9.2;
-  if (planarSpeed > 0.5) {
+  if (groundedMove) {
     player.bobT += dt * rate * (0.55 + planarSpeed / 4.4 * 0.5);
     player.stepDist += planarSpeed * dt;
     const stepLen = player.sprinting ? 2.65 : player.crouch ? 1.8 : 2.15;
@@ -421,79 +470,86 @@ function updatePlayer(dt) {
       player.stepDist = 0;
       audio.footstep('stone', player.sprinting);
     }
-  } else {
+  } else if (player.grounded) {
     player.bobT += dt * 1.25;
     player.stepDist = Math.min(player.stepDist, 1.0);
   }
-  const bobK = Math.min(1, planarSpeed / 4.2) * (1 - player.ads * 0.55);
+  const bobK = Math.min(1, planarSpeed / 4.2) * (player.grounded ? 1 : 0.15) * (1 - (adsActive ? 0.55 : 0));
   const bobY = Math.sin(player.bobT * 2) * 0.022 * bobK;
   const bobX = Math.cos(player.bobT) * 0.018 * bobK;
-  player.eye.set(player.position.x + bobX * 0.55, 1.68 - 0.55 * player.crouchBlend + bobY, player.position.z);
+  player.eye.set(player.position.x + bobX * 0.55, 1.68 - 0.55 * player.crouchBlend + player.y + bobY - player.landDip, player.position.z);
 
-  // strafe roll
   const rightX = cy, rightZ = -sy;
   const strafeVel = player.velocity.x * rightX + player.velocity.z * rightZ;
-  player.rollTarget = THREE.MathUtils.clamp(-strafeVel * 0.0065, -0.026, 0.026) + (player.crouch ? 0 : 0);
+  player.rollTarget = clampNum(-strafeVel * 0.0065, -0.026, 0.026) + (player.grounded ? 0 : 0);
   player.roll += (player.rollTarget - player.roll) * (1 - Math.exp(-8 * dt));
-
-  // recoil / shake settle
   player.recoilPitch *= Math.exp(-9.5 * dt);
   player.recoilYaw *= Math.exp(-10 * dt);
   player.shake *= Math.exp(-7 * dt);
-
-  // health regeneration when out of fire
   if (player.alive && time - player.lastDamage > 6.5 && player.health < player.maxHealth) {
     player.health = Math.min(player.maxHealth, player.health + dt * 3.2);
   }
-
   applyCameraPose(dt);
-
-  // weapon animation input
   weapon.update(dt, {
-    time,
-    speed: planarSpeed,
-    ads: adsActive,
-    lookDX: player.lookDX,
-    lookDY: player.lookDY,
-    reloading: player.reloading,
-    reloadProgress: player.reloading ? Math.min(1, player.reloadT / player.reloadTime) : 0,
-    sprinting: player.sprinting,
+    time, speed: planarSpeed, ads: adsActive, lookDX: player.lookDX, lookDY: player.lookDY,
+    reloading, reloadProgress: reloading ? Math.min(1, gunState.reloadT / gunState.reloadTime) : 0,
+    sprinting: player.sprinting, grounded: player.grounded, vy: player.vy,
+    switching: player.switching > 0, switchProgress: 1 - clampNum(player.switching / SWITCH_TIME, 0, 1),
   });
-  player.lookDX = 0;
-  player.lookDY = 0;
+  player.lookDX = 0; player.lookDY = 0;
 }
 
-// ------------------------------------------------------------------ weapon actions
-function startReload() {
-  if (state !== 'playing' || !player.alive || player.reloading) return;
-  if (player.clip >= player.clipSize) return;
-  if (player.reserve <= 0) {
-    hud.hint('没有备用弹药', 1400);
-    return;
+// ---------------------------------------------------------------- weapon actions
+function selectSlot(index) {
+  if (state !== 'playing' || !player.alive) return false;
+  if (index < 1 || index > 3 || index === player.activeSlot) return false;
+  // A draw animation can be interrupted by another slot key; the timer restarts.
+  const oldDef = activeDef();
+  const oldGun = activeGun();
+  if (!oldDef.melee && oldGun.reloading) {
+    oldGun.reloading = false; oldGun.reloadT = 0;
+    weapon.finishReload();
   }
-  player.reloading = true;
-  player.reloadT = 0;
   player.ads = false;
-  weapon.startReload(player.reloadTime);
-  audio.reload(player.reloadTime);
-  hud.hint('装填中 — 保持掩体', 1500);
+  player.activeSlot = index;
+  player.switching = SWITCH_TIME;
+  player.fireCooldown = Math.max(player.fireCooldown, 0.12);
+  weapon.setActive(WEAPON_DEFS[index].type);
+  if (typeof audio.weaponSwitch === 'function') audio.weaponSwitch();
+  syncHud();
+  return true;
+}
+
+function startReload() {
+  if (state !== 'playing' || !player.alive || player.switching > 0) return;
+  const def = activeDef();
+  if (def.melee) { hud.hint('库克锐不需要装填', 1100); return; }
+  const st = activeGun();
+  if (st.reloading) return;
+  if (st.clip >= def.clipSize) return;
+  if (st.reserve <= 0) { hud.hint('没有备用弹药 — 寻找补给箱', 1600); return; }
+  st.reloading = true; st.reloadT = 0; player.ads = false;
+  weapon.startReload(def.reloadTime);
+  audio.reload(def.reloadTime);
+  hud.hint('装填中 — 保持掩体', 1400);
   syncHud();
 }
 
-function finishReload() {
-  const need = player.clipSize - player.clip;
-  const take = Math.min(need, player.reserve);
-  player.clip += take;
-  player.reserve -= take;
-  player.reloading = false;
-  player.reloadT = 0;
-  weapon.finishReload();
+function finishReload(type) {
+  const def = WEAPON_DEFS[type === 'rifle' ? 1 : type === 'pistol' ? 2 : 3];
+  if (!def || def.melee) return;
+  const st = player.slots[type];
+  const need = def.clipSize - st.clip;
+  const take = Math.min(need, st.reserve);
+  st.clip += take; st.reserve -= take;
+  st.reloading = false; st.reloadT = 0;
+  if (player.activeSlot === def.slot) weapon.finishReload();
   syncHud();
 }
 
 function useBandage() {
   if (state !== 'playing' || !player.alive || player.bandageLock > 0) return;
-  if (player.bandages <= 0) { hud.hint('绷带已用完', 1300); return; }
+  if (player.bandages <= 0) { hud.hint('绷带已用完 — 寻找补给箱', 1300); return; }
   if (player.health >= player.maxHealth - 0.5) { hud.hint('你不需要急救', 1200); return; }
   player.bandages -= 1;
   player.bandageLock = 1.0;
@@ -505,71 +561,115 @@ function useBandage() {
 
 function makeShotDirection(spread, exact) {
   if (exact || spread <= 0) return new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-  // Sum of uniforms approximates a soft gaussian distribution inside the cone.
   const gx = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
   const gy = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
   return new THREE.Vector3(gx * spread, gy * spread, -1).normalize().applyQuaternion(camera.quaternion);
 }
 
-function fireWeapon({ exact = false } = {}) {
-  if (state !== 'playing' || !player.alive) return null;
-  if (player.reloading) return null;
-  if (player.fireCooldown > 0) return null;
-  if (player.clip <= 0) {
-    audio.dryFire();
-    player.fireCooldown = 0.28;
-    hud.hint('弹仓已空 — 按 R 装填', 1500);
-    return null;
+function resolveMeleeHit(def, fwd) {
+  const origin = camera.position.clone();
+  const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+  if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
+  flat.normalize();
+  let best = null;
+  for (const e of enemies.list) {
+    if (!e.alive) continue;
+    const dx = e.position.x - origin.x, dz = e.position.z - origin.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > def.range + (e.isBoss ? 0.55 : 0)) continue;
+    if (Math.abs(e.position.y - origin.y) > 2.2) continue;
+    const dot = dist > 0.01 ? (dx / dist) * flat.x + (dz / dist) * flat.z : 1;
+    if (dot < def.arcCos) continue;
+    const target = new THREE.Vector3(e.position.x, e.position.y, e.position.z);
+    if (world.segmentBlocked(origin, target)) continue;
+    const score = dist - dot * 0.4;
+    if (!best || score < best.score) best = { e, dist, score };
   }
-  player.clip -= 1;
-  player.shots += 1;
-  player.fireCooldown = 0.24;
-  audio.shot();
+  if (!best) return { enemy: null, part: null, killed: false, melee: true };
+  const res = enemies.applyDamage(best.e, def.damage.body, 'body', best.e.position.clone(), { direction: fwd });
+  const killed = !!(res && (res.killed || res === true));
+  impacts.spawn(best.e.position.clone(), { kind: 'flesh', count: 10, speed: 2.2, life: 0.45 });
+  if (typeof audio.meleeHit === 'function') audio.meleeHit('flesh');
+  audio.hitMarker(killed, false);
+  hud.hitmarker(killed, false, 'melee');
+  syncHud();
+  return { enemy: best.e, part: 'body', killed, melee: true };
+}
+
+function fireWeapon({ exact = false } = {}) {
+  if (state !== 'playing' || !player.alive || player.switching > 0) return null;
+  const def = activeDef();
+  const st = activeGun();
+  if (!def.melee) {
+    if (st.reloading) return null;
+    if (player.fireCooldown > 0) return null;
+    if (st.clip <= 0) {
+      audio.dryFire(); player.fireCooldown = 0.26;
+      hud.hint('弹匣已空 — 按 R 装填', 1500);
+      return null;
+    }
+    st.clip -= 1; player.shots += 1; player.fireCooldown = def.fireCooldown;
+  } else {
+    if (player.fireCooldown > 0) return null;
+    player.fireCooldown = def.fireCooldown;
+    player.meleeCombo = (player.meleeCombo + 1) % 2;
+  }
+
   weapon.fire();
-  if (typeof enemies.alert === 'function') enemies.alert(player.position, 55);
+  if (def.melee) {
+    if (typeof audio.meleeSwing === 'function') audio.meleeSwing();
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    player.recoilYaw += (Math.random() - 0.5) * 0.012;
+    player.recoilPitch += 0.004;
+    return resolveMeleeHit(def, fwd);
+  }
+
+  if (def.type === 'pistol') {
+    if (typeof audio.pistolShot === 'function') audio.pistolShot(); else audio.shot();
+  } else audio.shot();
+  if (typeof enemies.alert === 'function') enemies.alert(player.position, 62);
+  flashFx = Math.max(flashFx, def.type === 'rifle' ? 0.32 : 0.2);
 
   const planarSpeed = Math.hypot(player.velocity.x, player.velocity.z);
   const speedFactor = Math.min(1, planarSpeed / 5.2);
-  const spread = player.ads
-    ? 0.0011 + speedFactor * 0.0018 + (player.crouch ? -0.0004 : 0)
-    : 0.0055 + speedFactor * 0.0085 + (player.crouch ? -0.002 : 0);
-  const dir = makeShotDirection(spread, exact);
+  const spread = (player.ads ? def.spreadAds : def.spreadHip) + speedFactor * def.spreadMove + (player.crouch ? -0.0015 : 0);
+  const dir = makeShotDirection(Math.max(0.0005, spread), exact);
   const origin = camera.position.clone();
-  const maxDist = 150;
-
+  const maxDist = def.range;
   const eHit = enemies.raycast(origin, dir, maxDist);
   const wHit = world.raycast(origin, dir, maxDist);
   const useEnemy = eHit && (!wHit || eHit.distance < wHit.distance - 0.02);
-  let end = origin.clone().addScaledVector(dir, 70);
+  let end = origin.clone().addScaledVector(dir, 80);
   const muzzle = new THREE.Vector3();
   weapon.getMuzzleWorldPosition(muzzle);
+
   if (useEnemy) {
     end.copy(eHit.point);
     player.hits += 1;
     if (eHit.part === 'head') player.headshots += 1;
-    const result = enemies.applyDamage(eHit.enemy, eHit.damage, eHit.part, eHit.point, { direction: dir });
+    let factor = 1;
+    if (def.falloffEnd > def.falloffStart) factor = 1 - (1 - def.minFactor) * clampNum((eHit.distance - def.falloffStart) / (def.falloffEnd - def.falloffStart), 0, 1);
+    const dmg = Math.max(1, Math.round((def.damage[eHit.part] || def.damage.body) * factor));
+    const result = enemies.applyDamage(eHit.enemy, dmg, eHit.part, eHit.point, { direction: dir });
     const killed = !!(result && (result.killed || result === true));
     impacts.spawn(eHit.point, { kind: 'flesh', count: 7, speed: 1.8, life: 0.42 });
     audio.impact('flesh');
     audio.hitMarker(killed, eHit.part === 'head');
-    hud.hitmarker(killed, eHit.part === 'head');
+    hud.hitmarker(killed, eHit.part === 'head', 'gun');
   } else if (wHit) {
     end.copy(wHit.point);
     const kind = /tank|metal|bell|rail|pipe/i.test(wHit.tag || '') ? 'metal' : 'dirt';
     impacts.spawn(end, { kind, count: 8, speed: 1.8 });
     audio.impact(kind);
-    if (kind === 'metal') tracers.spawn(end, end.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2, 0.5 + Math.random(), (Math.random() - 0.5) * 1.2)), { life: 0.1, color: 0xffc56f });
   } else {
     end = origin.clone().addScaledVector(dir, 90);
   }
   tracers.spawn(muzzle, end, { life: 0.075, color: 0xffe4a6, opacity: 0.9 });
+  player.recoilPitch += def.recoilPitch + Math.random() * 0.0035;
+  player.recoilYaw += (Math.random() - 0.5) * def.recoilYaw;
+  player.shake = Math.max(player.shake, def.type === 'pistol' ? 0.2 : 0.24);
 
-  // camera recoil (weapon module handles the gun kick)
-  player.recoilPitch += (player.ads ? 0.0086 : 0.0135) + Math.random() * 0.0035;
-  player.recoilYaw += (Math.random() - 0.5) * 0.008;
-  player.shake = Math.max(player.shake, 0.24);
-
-  if (player.clip === 0) hud.hint('弹仓已空 — 按 R 装填', 2200);
+  if (!def.melee && st.clip === 0) hud.hint('弹匣已空 — 按 R 装填', 2100);
   syncHud();
   return { enemy: useEnemy ? eHit.enemy : null, part: useEnemy ? eHit.part : null, killed: useEnemy ? !eHit.enemy.alive : false };
 }
@@ -581,76 +681,162 @@ function damagePlayer(amount, enemy) {
   player.shake = Math.min(1, player.shake + 0.55 + amount * 0.035);
   player.recoilPitch += (Math.random() - 0.5) * 0.013;
   player.recoilYaw += (Math.random() - 0.5) * 0.018;
+  damageFx = Math.min(1, damageFx + 0.3 + amount / 15);
   audio.playerHit();
   hud.damageFlash(Math.min(1, 0.35 + amount / 13));
-  if (gradePass) gradePass.uniforms.damage.value = Math.min(1.3, gradePass.uniforms.damage.value + 0.75 + amount / 30);
   if (player.health <= 0) killPlayer();
   syncHud();
 }
 
-// ------------------------------------------------------------------ mission events
-function spawnEnemy(pt, opts) {
+// ---------------------------------------------------------------- resupply
+function nearestSupply() {
+  let best = null;
+  for (let i = 0; i < supplyPoints.length; i++) {
+    const s = supplyPoints[i];
+    const d = Math.hypot(player.position.x - s.x, player.position.z - s.z);
+    if (d <= (s.radius || SUPPLY_RADIUS) && (!best || d < best.d)) best = { s, i, d };
+  }
+  return best;
+}
+
+function syncPrompt() {
+  if (state !== 'playing' || !player.alive) { hud.updatePrompt(null); return; }
+  const near = nearestSupply();
+  if (!near) { hud.updatePrompt(null); return; }
+  const cd = mission.supplyCooldown[near.i] || 0;
+  if (cd > 0) {
+    hud.updatePrompt({ visible: true, key: 'E', title: '补给冷却中', subtitle: `${near.s.label || 'CACHE'} · ${Math.ceil(cd)}S`, ready: false, progress: 1 - cd / SUPPLY_COOLDOWN });
+  } else {
+    hud.updatePrompt({ visible: true, key: 'E', title: '补充弹药与绷带', subtitle: `${near.s.label || 'CACHE'} · ${near.d.toFixed(1)}M · +25 HP`, ready: true, progress: 1 });
+  }
+}
+
+function useSupply() {
+  if (state !== 'playing' || !player.alive) return false;
+  const near = nearestSupply();
+  if (!near) return false;
+  const cd = mission.supplyCooldown[near.i] || 0;
+  if (cd > 0) { hud.hint(`补给冷却中 · ${Math.ceil(cd)}S`, 1300); return false; }
+  player.slots.rifle.clip = WEAPON_DEFS[1].clipSize;
+  player.slots.rifle.reserve = WEAPON_DEFS[1].reserveMax;
+  player.slots.pistol.clip = WEAPON_DEFS[2].clipSize;
+  player.slots.pistol.reserve = WEAPON_DEFS[2].reserveMax;
+  player.slots.rifle.reloading = false; player.slots.pistol.reloading = false;
+  player.bandages = player.maxBandages;
+  player.health = Math.min(player.maxHealth, player.health + 25);
+  mission.supplyCooldown[near.i] = SUPPLY_COOLDOWN;
+  mission.resupplyUses += 1;
+  weapon.finishReload();
+  if (typeof audio.resupply === 'function') audio.resupply();
+  hud.hint('补给完成 — 弹药与绷带已补满 · +25 HP', 1900);
+  syncHud();
+  return true;
+}
+
+// ---------------------------------------------------------------- enemy callbacks
+function spawnAt(pt, opts) {
   if (!pt) return null;
-  return enemies.spawn({ x: pt.x, z: pt.z }, opts);
+  return enemies.spawn({ x: pt.x, z: pt.z }, opts || {});
 }
 
-function startClearPhase() {
-  const names = ['RIFLEMAN', 'RIFLEMAN', 'SCOUT', 'RIFLEMAN'];
-  spawnPoints.initial.forEach((pt, i) => spawnEnemy(pt, { role: 'clear', name: names[i % names.length], advanceTo: null }));
+function spawnWave(chapterIndex, waveIndex) {
+  const sp = world.spawnPoints || {};
+  let pts = null, names = null;
+  if (chapterIndex === 1) { pts = sp.marketWaves?.[waveIndex]; names = ['RIFLEMAN', 'SCOUT', 'GRENADIER']; }
+  else if (chapterIndex === 3) { pts = sp.ridgeWaves?.[waveIndex]; names = ['RIFLEMAN', 'GRENADIER', 'SCOUT']; }
+  else if (chapterIndex === 4) { pts = sp.towerWave; names = ['GRENADIER', 'RIFLEMAN', 'SCOUT', 'GRENADIER']; }
+  if (!pts) return;
+  const zid = mission.activeZone;
+  const zone = zid ? zones[zid] : null;
+  const slots = zone ? [
+    { x: zone.x - 1.7, z: zone.z + 1.0 }, { x: zone.x + 1.8, z: zone.z + 0.7 },
+    { x: zone.x - 0.4, z: zone.z - 1.2 }, { x: zone.x + 0.6, z: zone.z - 2.0 },
+  ] : [];
+  pts.forEach((p, i) => spawnAt(p, { role: 'hold', name: names[i % names.length], advanceTo: slots[i % slots.length] || null }));
 }
 
-function advanceToRidge() {
-  if (mission.phase !== 'clear') return;
-  mission.phase = 'ridge';
-  mission.capture = 0;
-  world.setZoneActive(true, 'ridge');
-  spawnPoints.ridge.forEach((pt, i) => spawnEnemy(pt, { role: 'ridge', name: i === 0 ? 'RIDGE GUARD' : 'SCOUT', advanceTo: null }));
-  audio.radio();
-  hud.notify('LOWER VILLAGE CLEARED', 'TAKE THE CHURCH RIDGE · HOLD THE ZONE', 'success', 3200);
-  syncHud();
-}
-
-function startHoldPhase() {
-  if (mission.phase === 'hold' || mission.phase === 'victory') return;
-  mission.phase = 'hold';
-  mission.holdTime = mission.holdTotal;
-  mission.waveIndex = 0;
+function beginHold(zoneId) {
+  mission.stage = 'hold';
   mission.capture = 100;
-  world.setZoneActive(true, 'hold');
+  mission.waveIndex = 0;
+  mission.holdTime = mission.holdTotal;
+  mission.activeZone = zoneId;
+  world.setActiveZone(zoneId, 'hold');
   audio.radio();
-  hud.notify('RIDGE SECURED', 'HOLD UNTIL RELIEF ARRIVES', 'success', 3000);
+  const isTower = zoneId === 'tower';
+  hud.notify(isTower ? 'NAVE SECURED' : 'ZONE SECURED', isTower ? 'HOLD THE ALTAR — RELIEF IS CLOSE' : 'COUNTER-ATTACK INBOUND — HOLD THE ZONE', 'success', 2900);
+  updateMusicIntensity();
   syncHud();
 }
 
-function spawnHoldWave(index) {
-  const wave = spawnPoints.holdWaves[index];
-  if (!wave) return;
-  const names = ['GRENADIER', 'RIFLEMAN', 'SCOUT'];
-  const slots = [
-    { x: -1.7, z: zone.z + 0.7 }, { x: 1.8, z: zone.z + 1.0 }, { x: -0.4, z: zone.z - 0.3 },
-  ];
-  wave.forEach((pt, i) => {
-    const dest = slots[i % slots.length];
-    spawnEnemy(pt, { role: 'hold', name: names[i % names.length], advanceTo: { x: dest.x, z: dest.z } });
-  });
-  mission.waveIndex = index + 1;
+function spawnChapter(index) {
+  const sp = world.spawnPoints || {};
+  const def = CHAPTERS[index];
+  // Relief / phase change: stragglers left outside the zone are withdrawn silently.
+  if (typeof enemies.remove === 'function') {
+    for (const e of enemies.list) if (e.alive) enemies.remove(e);
+  }
+  mission.chapter = index;
+  mission.chapterKills = 0;
+  mission.stage = 'clear';
+  mission.capture = 0;
+  mission.waveIndex = 0;
+  mission.activeZone = null;
+  mission.contested = false;
+  mission.inZone = false;
+  mission.quota = def.quota;
+  mission.captureTime = def.captureTime || 16;
+  mission.holdTotal = def.holdTime || 24;
+  mission.holdTime = mission.holdTotal;
+  world.setActiveZone(null);
+
+  if (index === 0) {
+    const names = ['RIFLEMAN', 'RIFLEMAN', 'SCOUT', 'GRENADIER', 'SCOUT', 'RIFLEMAN'];
+    (sp.village || []).forEach((p, i) => spawnAt(p, { role: 'village', name: names[i % names.length], advanceTo: null }));
+  } else if (index === 1) {
+    mission.stage = 'capture'; mission.activeZone = 'market';
+    world.setActiveZone('market', 'capture');
+    const names = ['RIFLEMAN', 'SCOUT', 'RIFLEMAN', 'GRENADIER'];
+    (sp.marketDefenders || []).forEach((p, i) => spawnAt(p, { role: 'market', name: names[i % names.length], advanceTo: null }));
+  } else if (index === 2) {
+    const names = ['RIFLEMAN', 'GRENADIER', 'SCOUT', 'RIFLEMAN', 'SCOUT', 'GRENADIER'];
+    (sp.street || []).forEach((p, i) => spawnAt(p, { role: 'street', name: names[i % names.length], advanceTo: null }));
+  } else if (index === 3) {
+    mission.stage = 'capture'; mission.activeZone = 'ridge';
+    world.setActiveZone('ridge', 'capture');
+    const names = ['SCOUT', 'RIDGE GUARD', 'GRENADIER'];
+    (sp.ridgeDefenders || []).forEach((p, i) => spawnAt(p, { role: 'ridge', name: names[i % names.length], advanceTo: null }));
+  } else if (index === 4) {
+    mission.stage = 'boss'; mission.activeZone = 'tower';
+    world.setActiveZone('tower', 'boss');
+    const names = ['GRENADIER', 'SCOUT', 'GRENADIER', 'RIFLEMAN'];
+    (sp.towerElites || []).forEach((p, i) => spawnAt(p, { role: 'elite', name: names[i % names.length], advanceTo: null }));
+    if (sp.towerBoss) spawnAt(sp.towerBoss, { role: 'boss', name: 'WARDEN', advanceTo: null, hp: 420 });
+  }
+}
+
+function advanceChapter() {
+  if (state !== 'playing') return;
+  if (mission.chapter >= 4) { endVictory(); return; }
+  spawnChapter(mission.chapter + 1);
+  const def = CHAPTERS[mission.chapter];
+  audio.radio();
+  hud.notify(def.title, def.introSub || def.subtitle, 'info', 3000);
+  updateMusicIntensity();
+  syncHud();
 }
 
 function handleEnemyKilled(enemy, info = {}) {
-  if (state !== 'playing' && state !== 'victory') return;
+  if (state !== 'playing') return;
   const part = info.part || 'body';
-  const points = part === 'head' ? 150 : 100;
-  player.kills += 1;
-  player.score += points;
-  player.hits += 0; // already counted on the shot
-  mission.kills += 1;
-  if (mission.phase === 'clear') mission.clearKills += 1;
-
+  const isBoss = !!(enemy && (enemy.isBoss || /WARDEN/i.test(enemy.name || '')));
+  const def = activeDef();
+  const points = isBoss ? 500 : part === 'head' ? 150 : 100;
+  player.kills += 1; player.score += points; mission.kills += 1; mission.chapterKills += 1;
   const dist = Math.round(camera.position.distanceTo(enemy.position));
-  const title = part === 'head' ? 'HEADSHOT · ENEMY NEUTRALIZED' : 'ENEMY NEUTRALIZED';
-  hud.report(title, `M1 GARAND · ${dist} M · +${points} REQ`, 'kill');
-
-  if (mission.phase === 'clear' && mission.clearKills >= mission.clearTotal) advanceToRidge();
+  const title = isBoss ? 'WARDEN NEUTRALIZED' : part === 'head' ? 'HEADSHOT · ENEMY NEUTRALIZED' : 'ENEMY NEUTRALIZED';
+  hud.report(title, `${def.name} · ${dist} M · +${points} REQ`, 'kill');
+  if (isBoss) { audio.radio(); if (typeof audio.bossAlert === 'function') audio.bossAlert(); }
   syncHud();
 }
 
@@ -658,117 +844,171 @@ function handleEnemyFired(evt) {
   if (!evt) return;
   const { from, to, hit, blocked } = evt;
   if (from && to) tracers.spawn(from, to, { life: 0.13, color: 0xffb568, opacity: 0.72 });
-  if (to && (blocked || (!hit && to.y < 0.35))) {
-    impacts.spawn(to, { kind: 'dirt', count: 5, speed: 1.1, life: 0.38 });
-  }
+  if (to && (blocked || (!hit && to.y < 0.35))) impacts.spawn(to, { kind: 'dirt', count: 5, speed: 1.1, life: 0.38 });
   if (blocked && to) audio.impact('dirt');
 }
 
+// ---------------------------------------------------------------- mission logic
 function updateMission(dt) {
   mission.elapsed += dt;
-  const dx = player.position.x - zone.x;
-  const dz = player.position.z - zone.z;
-  const distZone = Math.hypot(dx, dz);
-  mission.inZone = distZone <= zone.radius;
-  mission.contested = enemies.aliveInZone > 0;
+  for (let i = 0; i < mission.supplyCooldown.length; i++) mission.supplyCooldown[i] = Math.max(0, mission.supplyCooldown[i] - dt);
+  const ch = mission.chapter;
+  const def = CHAPTERS[ch];
+  const zid = mission.activeZone;
+  const zone = zid ? zones[zid] : null;
+  if (zone) {
+    const d = Math.hypot(player.position.x - zone.x, player.position.z - zone.z);
+    mission.inZone = d <= zone.radius;
+    mission.contested = enemies.aliveInZone(zone) > 0;
+  } else {
+    mission.inZone = false; mission.contested = false;
+  }
 
-  if (mission.phase === 'ridge') {
-    if (mission.inZone && !mission.contested) {
-      mission.capture += (100 / mission.captureTime) * dt;
-      if (mission.capture >= 100) {
-        mission.capture = 100;
-        startHoldPhase();
+  if (ch === 0 || ch === 2) {
+    if (mission.chapterKills >= def.quota && enemies.aliveCount === 0) advanceChapter();
+    return;
+  }
+  if (ch === 1 || ch === 3) {
+    if (mission.stage === 'capture') {
+      if (mission.inZone && !mission.contested && enemies.aliveCount >= 0) {
+        // Capture cannot finish while a defender is still inside the ring.
+        mission.capture = Math.min(100, mission.capture + (100 / mission.captureTime) * dt);
+        if (mission.capture >= 100) beginHold(zid);
       }
+    } else if (mission.stage === 'hold') {
+      const elapsed = mission.holdTotal - mission.holdTime;
+      const times = def.waveTimes || [];
+      while (mission.waveIndex < times.length && elapsed >= times[mission.waveIndex]) {
+        spawnWave(ch, mission.waveIndex);
+        mission.waveIndex += 1;
+      }
+      if (mission.inZone && !mission.contested) mission.holdTime = Math.max(0, mission.holdTime - dt);
+      if (mission.holdTime <= 0) advanceChapter();
     }
-  } else if (mission.phase === 'hold') {
-    if (mission.inZone && !mission.contested) {
-      mission.holdTime = Math.max(0, mission.holdTime - dt);
+    return;
+  }
+  if (ch === 4) {
+    if (mission.stage === 'boss') {
+      if (!bossAlive()) {
+        mission.stage = 'capture';
+        mission.capture = 0;
+        world.setActiveZone('tower', 'capture');
+        hud.notify('WARDEN DOWN', 'THE ALTAR IS OPEN — SECURE THE NAVE', 'success', 2700);
+        updateMusicIntensity();
+        syncHud();
+      }
+    } else if (mission.stage === 'capture') {
+      if (mission.inZone && !mission.contested && !bossAlive()) {
+        mission.capture = Math.min(100, mission.capture + (100 / mission.captureTime) * dt);
+        if (mission.capture >= 100) beginHold('tower');
+      }
+    } else if (mission.stage === 'hold') {
+      const elapsed = mission.holdTotal - mission.holdTime;
+      const times = def.waveTimes || [];
+      while (mission.waveIndex < times.length && elapsed >= times[mission.waveIndex]) {
+        spawnWave(4, mission.waveIndex);
+        mission.waveIndex += 1;
+      }
+      if (mission.inZone && !mission.contested) mission.holdTime = Math.max(0, mission.holdTime - dt);
+      if (mission.holdTime <= 0) endVictory();
     }
-    const elapsed = mission.holdTotal - mission.holdTime;
-    // Two counter-attack waves: first after 5 s, second after 16 s.
-    if (elapsed >= 5 && mission.waveIndex === 0) spawnHoldWave(0);
-    if (elapsed >= 16 && mission.waveIndex === 1) spawnHoldWave(1);
-    if (mission.holdTime <= 0) endVictory();
   }
 }
 
-function collectStats() {
-  const shots = Math.max(1, player.shots);
-  const accuracy = Math.round((player.hits / shots) * 100);
+function updateMusicIntensity() {
+  if (!audio || typeof audio.setMusicIntensity !== 'function') return;
+  let level = 0;
+  if (state === 'playing') {
+    const inFinal = mission.chapter === 4 && (mission.stage === 'boss' || mission.stage === 'hold');
+    if (inFinal) level = 2;
+    else if (mission.contested || mission.stage === 'hold' || enemies.list.some((e) => e.alive && camera.position.distanceTo(e.position) < 34)) level = 1;
+    else level = 0;
+  }
+  if (level !== musicIntensity) {
+    musicIntensity = level;
+    audio.setMusicIntensity(level);
+  }
+}
+
+// ---------------------------------------------------------------- HUD builders
+function buildHudMission() {
+  const def = CHAPTERS[mission.chapter];
+  const zid = mission.activeZone;
+  const zl = zid ? ZONE_LABELS[zid] : null;
+  const bossUp = bossAlive();
+  const objectives = CHAPTERS.map((c, i) => {
+    const st = i < mission.chapter ? 'done' : i > mission.chapter ? 'pending' : 'active';
+    let status = 'PENDING';
+    if (st === 'done') status = 'COMPLETE';
+    else if (st === 'active') {
+      if (i === 0 || i === 2) status = `${Math.min(mission.chapterKills, def.quota)} / ${def.quota} HOSTILES`;
+      else if (i === 1 || i === 3) status = mission.stage === 'capture' ? `CONTROL · ${Math.round(mission.capture)}%` : `HOLD · ${Math.max(0, Math.ceil(mission.holdTime))}S`;
+      else if (i === 4) status = mission.stage === 'boss' ? 'KILL THE WARDEN' : mission.stage === 'capture' ? `CONTROL · ${Math.round(mission.capture)}%` : `HOLD · ${Math.max(0, Math.ceil(mission.holdTime))}S`;
+    }
+    return { text: c.row, state: st, status };
+  });
+  let bar = null;
+  if (!zid) {
+    bar = {
+      mode: 'hunt', kicker: 'OBJECTIVE // ' + (mission.chapter === 0 ? 'LOWER VILLAGE' : 'OUTER LINE'), label: def.title,
+      state: 'active', stateText: 'HOSTILES REMAINING', valueText: String(enemies.aliveCount),
+      sub: mission.chapter === 0 ? 'MOVE STREET TO STREET — CHECK THE SIDE ALLEYS' : 'PUSH UP THE MAIN STREET — USE THE WRECK FOR COVER',
+      progress: Math.min(1, mission.chapterKills / Math.max(1, def.quota)),
+    };
+  } else if (mission.stage === 'boss') {
+    bar = {
+      mode: 'boss', kicker: 'OBJECTIVE // ' + zl.name, label: 'KILL THE WARDEN', state: 'boss',
+      stateText: bossUp ? 'WARDEN HOLDS THE ALTAR' : 'ALTAR OPEN — CLOSE IN', valueText: bossUp ? 'WARDEN' : 'OPEN',
+      sub: bossUp ? 'AIM FOR THE HEAD — WATCH THE BURSTS' : 'ENTER THE ZONE — SECURE THE NAVE', progress: bossUp ? 0 : 1,
+    };
+  } else if (mission.stage === 'capture') {
+    bar = {
+      mode: 'capture', kicker: 'OBJECTIVE // ' + zl.name, label: def.capLabel,
+      state: mission.contested ? 'contested' : !mission.inZone ? 'outzone' : 'active',
+      stateText: mission.contested ? 'CONTESTED — CLEAR THE ZONE' : !mission.inZone ? 'RETURN TO THE ' + zl.short : 'HOLDING THE ' + zl.short,
+      valueText: Math.round(mission.capture) + '%',
+      sub: mission.contested ? 'HOSTILES IN ZONE — CLEAR THEM NOW' : !mission.inZone ? 'ENTER THE MARKED ZONE TO CAPTURE' : 'HOLD THE ZONE — CLEARING THE ' + zl.short,
+      progress: Math.min(1, mission.capture / 100),
+    };
+  } else {
+    const remain = Math.max(0, mission.holdTime);
+    const waves = def.waveTimes ? def.waveTimes.length : 0;
+    bar = {
+      mode: 'hold', kicker: 'OBJECTIVE // ' + zl.name, label: def.holdLabel,
+      state: mission.contested ? 'contested' : !mission.inZone ? 'outzone' : 'hold',
+      stateText: mission.contested ? 'CONTESTED — CLEAR THE ZONE' : !mission.inZone ? 'RETURN TO THE ' + zl.short : 'HOLDING THE ' + zl.short,
+      valueText: Math.ceil(remain) + 'S',
+      sub: mission.contested ? 'HOSTILES IN ZONE — CLEAR THEM NOW' : !mission.inZone ? 'ZONE UNHELD — RETURN TO DEFEND IT' : (mission.waveIndex >= waves ? 'LAST WAVE — HOLD UNTIL RELIEF' : 'COUNTER-ATTACK INBOUND — HOLD THE ZONE'),
+      progress: Math.min(1, Math.max(0, 1 - remain / Math.max(1, mission.holdTotal))),
+    };
+  }
   return {
-    kills: player.kills,
-    score: player.score,
-    accuracy: `${Math.min(100, accuracy)}%`,
-    elapsed: formatTime(mission.elapsed),
-    headshots: player.headshots,
-    shots: player.shots,
-    hits: player.hits,
+    stamp: `PHASE 0${mission.chapter + 1} / 05`, title: def.title, subtitle: def.subtitle,
+    objectives, hostiles: enemies.aliveCount, kills: Math.min(mission.chapterKills, def.quota), quota: def.quota, bar,
   };
 }
 
-function formatTime(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+function getBossHud() {
+  const b = enemies.list.find((e) => e.isBoss && e.alive);
+  if (!b) return null;
+  return { name: b.name || 'WARDEN', title: '钟楼守备官 · CLOCK TOWER WARDEN', hp: b.hp, maxHp: b.maxHp || 420, phase: 1 };
 }
 
-function endVictory() {
-  if (state !== 'playing') return;
-  state = 'victory';
-  mission.phase = 'victory';
-  world.setZoneActive(false);
-  player.ads = false;
-  hud.updateTags([]);
-  hud.updateWorldMarker(null);
-  weapon.setVisible(false);
-  audio.victory();
-  if (document.pointerLockElement === canvas) {
-    try { document.exitPointerLock(); } catch (e) {}
-  }
-  lockAcquired = false;
-  hud.setMode('victory', { stats: collectStats() });
-  syncHud();
-}
-
-function killPlayer() {
-  if (state !== 'playing') return;
-  state = 'dead';
-  player.alive = false;
-  player.ads = false;
-  player.health = 0;
-  world.setZoneActive(false);
-  hud.updateTags([]);
-  hud.updateWorldMarker(null);
-  weapon.setVisible(false);
-  audio.death();
-  if (document.pointerLockElement === canvas) {
-    try { document.exitPointerLock(); } catch (e) {}
-  }
-  lockAcquired = false;
-  hud.setMode('dead', { stats: collectStats() });
-  syncHud();
-}
-
-// ------------------------------------------------------------------ HUD sync
 function syncHud() {
   if (!mission) return;
-  hud.updateVitals({ health: Math.round(player.health), maxHealth: player.maxHealth, bandages: player.bandages, pulse: player.alive ? Math.round(94 + Math.min(30, player.shake * 30) + (1 - player.health / 100) * 18) : 0 });
-  hud.updateAmmo({ clip: player.clip, clipSize: player.clipSize, reserve: player.reserve, reloading: player.reloading, reloadProgress: player.reloading ? Math.min(1, player.reloadT / player.reloadTime) : 0 });
+  const def = activeDef();
+  const st = activeGun();
+  const reloading = !def.melee && !!st.reloading;
+  hud.updateVitals({ health: Math.round(player.health), maxHealth: player.maxHealth, bandages: player.bandages, maxBandages: player.maxBandages, pulse: player.alive ? Math.round(94 + Math.min(30, player.shake * 30) + (1 - player.health / 100) * 18) : 0 });
+  hud.updateAmmo({ slot: def.slot, name: def.name, shortName: def.shortName, type: def.melee ? 'melee' : 'gun', clip: def.melee ? null : st.clip, clipSize: def.melee ? null : def.clipSize, reserve: def.melee ? null : st.reserve, reloading, reloadProgress: reloading ? Math.min(1, st.reloadT / st.reloadTime) : 0 });
+  hud.updateLoadout({ active: player.activeSlot, slots: [
+    { index: 1, shortName: 'M1', name: 'M1 GARAND', active: player.activeSlot === 1 },
+    { index: 2, shortName: 'M1911', name: 'M1911', active: player.activeSlot === 2 },
+    { index: 3, shortName: 'KUKRI', name: 'KUKRI', active: player.activeSlot === 3 },
+  ] });
   hud.updateSquad({ playerHealth: Math.round(player.health) });
-  hud.updateMission({
-    phase: mission.phase,
-    killed: Math.min(mission.kills, mission.clearTotal), // village quota shown in the mission strip; total kills live in stats
-    clearTotal: mission.clearTotal,
-    capture: Math.min(100, mission.capture),
-    holdTime: Math.max(0, mission.holdTime),
-    holdTotal: mission.holdTotal,
-    contested: mission.contested,
-    inZone: mission.inZone,
-    aliveHostiles: enemies.aliveCount,
-    wave: mission.waveIndex,
-    elapsed: mission.elapsed,
-  });
-  lastHudHealth = player.health;
-  lastHudClip = player.clip;
+  hud.updateMission(buildHudMission());
+  hud.updateBoss(getBossHud());
 }
 
 const _proj = new THREE.Vector3();
@@ -780,127 +1020,54 @@ function worldToVirtual(v) {
 }
 
 function updateWorldHud() {
-  hud.updateCompass(currentBearing());
-
-  // enemy tags
+  hud.updateCompass(bearingNow());
   const tags = [];
   if (state === 'playing' && player.alive) {
     for (const e of enemies.list) {
-      if (!e.alive) continue;
+      if (!e.alive || e.isBoss) continue;
       const pos = (e.headPosition || e.position).clone();
       pos.y += 0.34;
       const dist = camera.position.distanceTo(e.position);
-      if (dist > 60) continue;
+      if (dist > 64) continue;
       const p = worldToVirtual(pos);
       if (!p) continue;
-      tags.push({ id: e.id, x: p.x, y: p.y, distance: Math.round(dist), hp: e.hp, maxHp: e.maxHp || 100, name: e.name || 'RIFLEMAN', state: e.state || 'ALERT' });
+      // Keep the kill-feed / mission-card / roster / boss-bar areas readable:
+      // nameplates only live in the clear centre of the screen.
+      if (p.x < 535 || p.x > 1385 || p.y < 220 || p.y > 760) continue;
+      tags.push({ id: e.id, x: p.x, y: p.y, distance: Math.round(dist), hp: e.hp, maxHp: e.maxHp || 100, name: e.name || 'RIFLEMAN', state: e.state || 'ENGAGE' });
     }
     tags.sort((a, b) => a.distance - b.distance);
-    // Keep clustered nameplates readable: nudge overlapping tags upward.
     const placed = [];
     for (const tag of tags) {
       let guard = 0;
-      while (placed.some((p) => Math.abs(p.x - tag.x) < 178 && Math.abs(p.y - tag.y) < 58) && guard < 5) {
-        tag.y -= 62;
-        guard += 1;
-      }
+      while (placed.some((p) => Math.abs(p.x - tag.x) < 178 && Math.abs(p.y - tag.y) < 58) && guard < 5) { tag.y -= 62; guard += 1; }
       placed.push(tag);
     }
   }
   hud.updateTags(tags);
 
-  // capture-zone world marker
   let marker = null;
-  if (state === 'playing' && (mission.phase === 'ridge' || mission.phase === 'hold')) {
-    const wp = worldToVirtual(new THREE.Vector3(zone.x, 1.45, zone.z));
+  if (state === 'playing' && mission.activeZone && zones[mission.activeZone]) {
+    const z = zones[mission.activeZone];
+    const wp = worldToVirtual(new THREE.Vector3(z.x, 1.45, z.z));
     if (wp) {
-      marker = {
-        x: wp.x, y: wp.y,
-        distance: Math.round(Math.hypot(player.position.x - zone.x, player.position.z - zone.z)),
-        label: mission.phase === 'ridge' ? 'CHURCH RIDGE' : 'HOLD ZONE',
-        state: mission.contested ? 'contested' : 'active',
-      };
+      marker = { x: wp.x, y: wp.y, distance: Math.round(Math.hypot(player.position.x - z.x, player.position.z - z.z)), label: ZONE_LABELS[mission.activeZone].name, state: mission.contested ? 'contested' : 'active' };
     }
   }
   hud.updateWorldMarker(marker);
 }
 
-// ------------------------------------------------------------------ lifecycle
-function clearInputs() {
-  for (const k of Object.keys(keys)) keys[k] = false;
-  player.ads = false;
-}
-
-function resetRun(spawn = true) {
-  clearInputs();
-  player.position.set(0, 0, 27.5);
-  player.eye.set(0, 1.68, 27.5);
-  player.velocity.set(0, 0, 0);
-  player.yaw = 0.0;
-  player.pitch = -0.03;
-  player.fov = 70;
-  player.roll = 0;
-  player.rollTarget = 0;
-  player.crouch = false;
-  player.crouchBlend = 0;
-  player.sprinting = false;
-  player.ads = false;
-  player.alive = true;
-  player.health = 100;
-  player.maxHealth = 100;
-  player.bandages = 2;
-  player.lastDamage = -99;
-  player.bobT = 0;
-  player.stepDist = 0;
-  player.recoilPitch = 0;
-  player.recoilYaw = 0;
-  player.shake = 0;
-  player.reloading = false;
-  player.reloadT = 0;
-  player.reloadTime = 1.9;
-  player.clip = 8;
-  player.clipSize = 8;
-  player.reserve = 48;
-  player.fireCooldown = 0;
-  player.bandageLock = 0;
-  player.shots = 0;
-  player.hits = 0;
-  player.headshots = 0;
-  player.kills = 0;
-  player.score = 0;
-  player.lookDX = 0;
-  player.lookDY = 0;
-  mission = makeMission(spawnPoints.initial.length);
-  enemies.reset();
-  tracers.clear();
-  impacts.clear();
-  world.reset();
-  world.setZoneActive(false);
-  if (gradePass) { gradePass.uniforms.damage.value = 0; gradePass.uniforms.hitFlash.value = 0; }
-  if (spawn) startClearPhase();
-  applyCameraPose(0);
-  syncHud();
-  hud.updateTags([]);
-  hud.updateWorldMarker(null);
-}
-
+// ---------------------------------------------------------------- lifecycle
 function requestPointerLock() {
   try {
     const p = canvas.requestPointerLock();
     if (p && typeof p.catch === 'function') p.catch(onLockError);
-  } catch (err) {
-    onLockError();
-  }
+  } catch (err) { onLockError(); }
 }
 
-let pauseTipHTML = '';
-let pauseTipTimer = 0;
 function restorePauseTip() {
   const tip = document.querySelector('#screen-pause .result-tip');
-  if (tip && pauseTipHTML) {
-    tip.innerHTML = pauseTipHTML;
-    tip.classList.remove('is-warning');
-  }
+  if (tip && pauseTipHTML) { tip.innerHTML = pauseTipHTML; tip.classList.remove('is-warning'); }
   clearTimeout(pauseTipTimer);
 }
 function showPauseLockTip() {
@@ -912,42 +1079,60 @@ function showPauseLockTip() {
   clearTimeout(pauseTipTimer);
   pauseTipTimer = setTimeout(() => { if (state === 'paused') restorePauseTip(); }, 2300);
 }
-
 function onLockError() {
-  // Chrome briefly refuses pointer lock after Esc. Stay paused and keep the
-  // overlay up so the next click can retry; only pointerlockchange unlocks play.
   if (state === 'paused') { showPauseLockTip(); return; }
   if (state === 'playing') hud.hint('鼠标未锁定 — 点击画面重新捕获', 2000);
 }
 
-function handleDeploy() {
-  audio.init();
-  audio.ui('deploy');
+function resetRun(spawn = true) {
+  clearInputs();
+  resetPlayer();
+  tracers.clear(); impacts.clear(); world.reset(); enemies.reset();
+  mission = makeMission();
+  world.setActiveZone(null);
+  weapon.finishReload();
+  weapon.setActive('rifle', { instant: true });
+  weapon.setVisible(false);
+  if (spawn) spawnChapter(0);
+  damageFx = 0; flashFx = 0; musicIntensity = -1;
+  postfx.setDamage(0); postfx.setFlash(0);
+  applyCameraPose(0);
+  syncHud();
+  hud.updateTags([]); hud.updateWorldMarker(null); hud.updateBoss(null); hud.updatePrompt(null);
+  updateMusicIntensity();
+}
+
+function startRunInternal() {
   resetRun(true);
   state = 'playing';
   weapon.setVisible(true);
   hud.setMode('playing');
   lockAcquired = false;
+  if (typeof audio.setMusicEnabled === 'function') audio.setMusicEnabled(true);
+  audio.setMusicDucked(false);
+  const def = CHAPTERS[0];
+  audio.radio();
+  hud.notify(def.title, def.introSub || def.subtitle, 'info', 2900);
+  updateMusicIntensity();
+  syncHud();
+  syncPrompt();
+}
+
+function handleDeploy() {
+  audio.init(); audio.ui('deploy');
+  startRunInternal();
   requestPointerLock();
-  hud.notify('OPERATION IRONVEIL', 'CLEAR THE LOWER VILLAGE · KEEP MOVING', 'info', 2800);
 }
 
 function handleResume() {
   if (state !== 'paused') return;
-  audio.init();
-  audio.ui('click');
-  // Do not leave the pause screen until the browser confirms the lock.
-  requestPointerLock();
+  audio.init(); audio.ui('click');
+  requestPointerLock(); // remain paused until pointerlockchange confirms
 }
 
 function handleRestart() {
-  audio.init();
-  audio.ui('deploy');
-  resetRun(true);
-  state = 'playing';
-  weapon.setVisible(true);
-  hud.setMode('playing');
-  lockAcquired = false;
+  audio.init(); audio.ui('deploy');
+  startRunInternal();
   requestPointerLock();
 }
 
@@ -957,18 +1142,54 @@ function pauseGame() {
   clearInputs();
   lockAcquired = false;
   restorePauseTip();
-  if (document.pointerLockElement === canvas) {
-    try { document.exitPointerLock(); } catch (e) {}
-  }
+  if (audio && typeof audio.setMusicDucked === 'function') audio.setMusicDucked(true);
+  if (document.pointerLockElement === canvas) { try { document.exitPointerLock(); } catch (e) {} }
   hud.setMode('paused', { stats: collectStats() });
+}
+
+function collectStats() {
+  const shots = Math.max(1, player.shots);
+  const accuracy = Math.round((player.hits / shots) * 100);
+  return { kills: player.kills, score: player.score, accuracy: `${Math.min(100, accuracy)}%`, elapsed: formatTime(mission.elapsed), headshots: player.headshots, shots: player.shots, hits: player.hits, resupplies: mission.resupplyUses };
+}
+function formatTime(sec) { const s = Math.max(0, Math.floor(sec)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+
+function endVictory() {
+  if (state !== 'playing') return;
+  state = 'victory';
+  mission.stage = 'complete';
+  player.ads = false;
+  world.setActiveZone(null);
+  hud.updateTags([]); hud.updateWorldMarker(null); hud.updateBoss(null); hud.updatePrompt(null);
+  weapon.setVisible(false);
+  audio.victory();
+  if (typeof audio.setMusicDucked === 'function') audio.setMusicDucked(true);
+  if (document.pointerLockElement === canvas) { try { document.exitPointerLock(); } catch (e) {} }
+  lockAcquired = false;
+  hud.setMode('victory', { stats: collectStats() });
+  syncHud();
+}
+
+function killPlayer() {
+  if (state !== 'playing') return;
+  state = 'dead';
+  player.alive = false; player.ads = false; player.health = 0;
+  world.setActiveZone(null);
+  hud.updateTags([]); hud.updateWorldMarker(null); hud.updateBoss(null); hud.updatePrompt(null);
+  weapon.setVisible(false);
+  audio.death();
+  if (typeof audio.setMusicDucked === 'function') audio.setMusicDucked(true);
+  if (document.pointerLockElement === canvas) { try { document.exitPointerLock(); } catch (e) {} }
+  lockAcquired = false;
+  hud.setMode('dead', { stats: collectStats() });
+  syncHud();
 }
 
 hud.bindHandlers({ onDeploy: handleDeploy, onResume: handleResume, onRestart: handleRestart });
 
-// ------------------------------------------------------------------ events
+// ---------------------------------------------------------------- input events
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => { if (state === 'playing') e.preventDefault(); });
-
 canvas.addEventListener('click', () => {
   if (state === 'playing' && document.pointerLockElement !== canvas) requestPointerLock();
   else if (state === 'paused') handleResume();
@@ -976,32 +1197,36 @@ canvas.addEventListener('click', () => {
 
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
-  if (locked) {
+    if (locked) {
     lockAcquired = true;
+    lockAcquiredAt = performance.now();
+    lastMouseEventAt = lockAcquiredAt;
     if (state === 'paused') {
       state = 'playing';
       weapon.setVisible(true);
       hud.setMode('playing');
       restorePauseTip();
+      audio.setMusicDucked(false);
+      updateMusicIntensity();
     }
-  } else {
-    if (lockAcquired && state === 'playing') {
-      lockAcquired = false;
-      pauseGame();
-    }
+  } else if (lockAcquired && state === 'playing') {
+    lockAcquired = false;
+    pauseGame();
   }
 });
 document.addEventListener('pointerlockerror', onLockError);
 
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas || state !== 'playing') return;
-  const sens = (player.ads && !player.reloading ? 0.00145 : 0.00215);
-  const mx = e.movementX || 0, my = e.movementY || 0;
-  player.yaw -= mx * sens;
-  player.pitch -= my * sens;
-  player.pitch = Math.max(-1.18, Math.min(1.18, player.pitch));
-  player.lookDX += mx;
-  player.lookDY += my;
+  const now = performance.now();
+  // Chrome can deliver a huge bogus delta when the pointer is first captured or after alt-tab.
+  if (now - lockAcquiredAt < 140) return;
+  const gap = now - lastMouseEventAt;
+  lastMouseEventAt = now;
+  const rawX = e.movementX || 0, rawY = e.movementY || 0;
+  // After a stall/refocus, ignore a large warped delta but let deliberate small moves through.
+  if (gap > 180 && (Math.abs(rawX) > 25 || Math.abs(rawY) > 25)) return;
+  applyLookDelta(rawX, rawY);
 });
 
 document.addEventListener('mousedown', (e) => {
@@ -1010,12 +1235,11 @@ document.addEventListener('mousedown', (e) => {
   if (e.button === 0) {
     if (document.pointerLockElement === canvas) fireWeapon();
   } else if (e.button === 2) {
-    if (!player.reloading && !player.sprinting) player.ads = true;
+    const def = activeDef();
+    if (!def.melee && !player.slots[def.type].reloading && !player.sprinting && player.switching <= 0) player.ads = true;
   }
 });
-document.addEventListener('mouseup', (e) => {
-  if (e.button === 2) player.ads = false;
-});
+document.addEventListener('mouseup', (e) => { if (e.button === 2) player.ads = false; });
 
 window.addEventListener('keydown', (e) => {
   const c = e.code;
@@ -1033,13 +1257,20 @@ window.addEventListener('keydown', (e) => {
     keys[c] = true;
     return;
   }
-  if (mod) return; // leave Ctrl+C / Cmd+R / Alt+Tab etc. to the browser
-  if (c === 'Space') e.preventDefault();
+  if (mod) return;
+  if (c === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) tryJump();
+    return;
+  }
   if (e.repeat) return;
   if (c === 'KeyR') startReload();
   else if (c === 'KeyQ') useBandage();
   else if (c === 'KeyC') player.crouch = !player.crouch;
-  else if (c === 'Space') fireWeapon();
+  else if (c === 'KeyE') useSupply();
+  else if (c === 'Digit1' || c === 'Numpad1') selectSlot(1);
+  else if (c === 'Digit2' || c === 'Numpad2') selectSlot(2);
+  else if (c === 'Digit3' || c === 'Numpad3') selectSlot(3);
   else if (c === 'Escape' && document.pointerLockElement !== canvas) pauseGame();
 });
 window.addEventListener('keyup', (e) => { if (e.code in keys) keys[e.code] = false; });
@@ -1052,49 +1283,45 @@ function onResize() {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(LOW_QUALITY ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(w, h, false);
-  if (composer) {
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(w, h);
-  }
-  if (bloomPass) bloomPass.setSize(w, h);
+  postfx.setSize(w, h, renderer.getPixelRatio());
 }
 window.addEventListener('resize', onResize);
 
-// ------------------------------------------------------------------ game update loop
+// ---------------------------------------------------------------- update & render
+function updatePostFx(dt) {
+  damageFx *= Math.exp(-3.2 * dt);
+  flashFx *= Math.exp(-10 * dt);
+  const low = player.alive ? Math.max(0, (35 - player.health) / 35) * 0.32 : 0;
+  postfx.setDamage(Math.min(1, damageFx + low));
+  postfx.setFlash(flashFx);
+}
+
 function updateGame(dt) {
   updatePlayer(dt);
   enemies.update(dt, time);
   updateMission(dt);
+  updateMusicIntensity();
   tracers.update(dt);
   impacts.update(dt);
   world.update(dt, time, player.position);
 
-  // periodic / reactive HUD sync
   hudTimer -= dt;
-  if (hudTimer <= 0 || Math.abs(player.health - lastHudHealth) > 0.4 || player.clip !== lastHudClip) {
-    hudTimer = 0.09;
-    syncHud();
-  }
+  if (hudTimer <= 0) { hudTimer = 0.085; syncHud(); }
   updateWorldHud();
-  if (gradePass) {
-    gradePass.uniforms.damage.value *= Math.exp(-3.2 * dt);
-    gradePass.uniforms.hitFlash.value *= Math.exp(-9 * dt);
-  }
+  syncPrompt();
 }
 
 function updateIdle(dt) {
-  // Keep the battlefield alive behind menus and result screens without simulating combat.
   if (state === 'menu') {
-    player.eye.set(player.position.x, 1.68, player.position.z);
-    player.yaw = Math.sin(time * 0.11) * 0.028;
+    player.eye.set(startPoint.x, 1.68, startPoint.z);
+    player.yaw = Math.sin(time * 0.11) * 0.03;
     player.pitch = -0.035;
     player.fov = 61;
     player.recoilPitch = 0; player.recoilYaw = 0; player.shake = 0;
     weapon.setVisible(false);
     camera.position.copy(player.eye);
     camera.rotation.set(player.pitch, player.yaw, 0);
-    camera.fov = 61;
-    camera.updateProjectionMatrix();
+    if (Math.abs(camera.fov - 61) > 0.01) { camera.fov = 61; camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld(true);
     world.update(dt, time, player.position);
   } else {
@@ -1102,25 +1329,23 @@ function updateIdle(dt) {
   }
   tracers.update(dt);
   impacts.update(dt);
-  if (gradePass) gradePass.uniforms.damage.value *= Math.exp(-4 * dt);
 }
 
 let lastNow = performance.now();
 let frameCount = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
   lastNow = now;
   frameCount += 1;
   time += dt;
   if (state === 'playing') updateGame(dt);
   else updateIdle(dt);
-  if (gradePass) gradePass.uniforms.time.value = time;
-  if (composer) composer.render(dt);
-  else renderer.render(scene, camera);
+  updatePostFx(dt);
+  postfx.render(dt, time);
 }
 
-// ------------------------------------------------------------------ boot
+// ---------------------------------------------------------------- boot
 resetRun(false);
 pauseTipHTML = (document.querySelector('#screen-pause .result-tip') || {}).innerHTML || '';
 state = 'menu';
@@ -1128,33 +1353,31 @@ weapon.setVisible(false);
 hud.setMode('menu');
 hud.setMuted(false);
 applyCameraPose(0);
-camera.position.copy(player.eye);
 camera.updateMatrixWorld(true);
+postfx.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
 requestAnimationFrame(frame);
 
-// ------------------------------------------------------------------ debug / test API
+// ---------------------------------------------------------------- debug / QA API
 if (DEBUG) {
   window.__TL = {
     get state() { return state; },
     get time() { return time; },
     get frameCount() { return frameCount; },
+    get rendering() { return { lowQuality: LOW_QUALITY, autoLow: AUTO_LOW, qualityParam: QUALITY_PARAM, gpu: GPU_PROBE.name, msaa: LOW_QUALITY ? 0 : MSAA }; },
     get player() { return player; },
     get mission() { return mission; },
     get enemyList() { return enemies.list; },
-    get worldInfo() { return { zone, limits, spawnPoints, colliderCount: world.colliders.length }; },
+    get audio() { return audio; },
+    get worldInfo() { return { zones, start: startPoint, limits, spawnPoints: world.spawnPoints, supplyPoints, colliderCount: world.colliders.length }; },
     get stats() { return collectStats(); },
     start() {
       audio.init();
-      resetRun(true);
-      state = 'playing';
-      weapon.setVisible(true);
-      hud.setMode('playing');
-      syncHud();
+      startRunInternal();
       return true;
     },
     pause() { pauseGame(); },
-    resume() { handleResume(); },
-    restart() { resetRun(true); state = 'playing'; weapon.setVisible(true); hud.setMode('playing'); syncHud(); },
+    resume() { if (state === 'paused') { state = 'playing'; weapon.setVisible(true); hud.setMode('playing'); audio.setMusicDucked(false); updateMusicIntensity(); } },
+    restart() { startRunInternal(); },
     fire(exact = false) { return fireWeapon({ exact: !!exact }); },
     reload() { startReload(); },
     heal() { useBandage(); },
@@ -1162,31 +1385,53 @@ if (DEBUG) {
     setInvulnerable(v) { debugInvulnerable = !!v; },
     setAds(v) { player.ads = !!v; },
     keys,
+    selectSlot(i) { return selectSlot(Number(i)); },
+    jump() { return tryJump(); },
+    useSupply() { return useSupply(); },
+    simulateLook(dx, dy) { return applyLookDelta(dx, dy); },
+    supplyNear(index = 0) {
+      const s = supplyPoints[index];
+      if (!s) return false;
+      this.teleport(s.x, s.z + 1.4, 0, 0);
+      return true;
+    },
+    approachEnemy(id = null) {
+      const list = enemies.list.filter((e) => e.alive && !e.isBoss);
+      const offsets = [[0, 1.8], [1.8, 0], [-1.8, 0], [0, -1.8], [1.3, 1.3], [-1.3, 1.3], [1.3, -1.3], [-1.3, -1.3]];
+      for (const e of list) {
+        if (id != null && e.id !== id) continue;
+        for (const [ox, oz] of offsets) {
+          const x = e.position.x + ox, z = e.position.z + oz;
+          if (collisionAt(x, z)) continue;
+          const eye = new THREE.Vector3(x, 1.68, z);
+          if (world.segmentBlocked(eye, e.position)) continue;
+          this.teleport(x, z);
+          this.lookAt(e.position.x, e.position.y + 0.05, e.position.z);
+          return e.id;
+        }
+      }
+      return null;
+    },
     teleport(x, z, yaw = player.yaw, pitch = player.pitch) {
-      player.position.set(x, 0, z);
-      player.velocity.set(0, 0, 0);
-      player.yaw = yaw; player.pitch = pitch;
-      player.eye.set(x, 1.68, z);
+      player.position.set(x, 0, z); player.velocity.set(0, 0, 0);
+      player.yaw = yaw; player.pitch = pitch; player.eye.set(x, 1.68, z);
       applyCameraPose(0);
     },
     lookAt(x, y, z) {
-      const ex = player.eye.x, ey = player.eye.y, ez = player.eye.z;
-      const dx = x - ex, dy = y - ey, dz = z - ez;
+      const dx = x - player.eye.x, dy = y - player.eye.y, dz = z - player.eye.z;
       player.yaw = Math.atan2(-dx, -dz);
       player.pitch = Math.atan2(dy, Math.hypot(dx, dz));
       player.recoilPitch = 0; player.recoilYaw = 0;
-      applyCameraPose(0);
+      applyCameraPose(0); camera.updateMatrixWorld(true);
     },
     aimAtEnemy(id = null, head = false) {
       const list = enemies.list.filter((e) => e.alive);
       if (!list.length) return false;
-      // Prefer an enemy with a clear line of fire so tests exercise hitscan, not cover.
       const candidates = list.map((e) => {
         const p = (head && e.headPosition ? e.headPosition : e.position).clone();
         if (!head) p.y += 0.2;
         const dir = p.clone().sub(camera.position);
-        const dist = dir.length();
-        dir.normalize();
+        const dist = dir.length(); dir.normalize();
         const wh = world.raycast(camera.position, dir, dist + 2);
         return { e, p, dist, clear: !wh || wh.distance > dist + 0.25 };
       });
@@ -1199,27 +1444,26 @@ if (DEBUG) {
     },
     killAll() {
       const list = enemies.list.filter((e) => e.alive);
-      for (const e of list) {
-        const p = (e.position || camera.position).clone();
-        enemies.applyDamage(e, 999, 'body', p, { direction: new THREE.Vector3(0, 0, -1) });
-      }
+      for (const e of list) enemies.applyDamage(e, 99999, 'body', (e.position || camera.position).clone(), { direction: new THREE.Vector3(0, 0, -1) });
       return list.length;
     },
+    killBoss() {
+      const b = enemies.list.find((e) => e.alive && e.isBoss);
+      if (!b) return false;
+      enemies.applyDamage(b, 99999, 'body', b.position.clone(), { direction: new THREE.Vector3(0, 0, -1) });
+      return true;
+    },
     step(seconds = 0.1) {
-      let left = Math.min(120, Math.max(0, Number(seconds) || 0));
+      let left = Math.min(300, Math.max(0, Number(seconds) || 0));
       const dt = 1 / 30;
       while (left > 0.0001 && state === 'playing') {
         const d = Math.min(dt, left);
-        time += d;
-        updateGame(d);
-        left -= d;
+        time += d; updateGame(d); left -= d;
       }
-      syncHud();
+      syncHud(); updateWorldHud(); syncPrompt(); updatePostFx(0.016);
       return state;
     },
-    enemyInfo() {
-      return enemies.list.map((e) => ({ id: e.id, name: e.name, alive: e.alive, hp: e.hp, state: e.state, x: e.position.x, z: e.position.z, dist: Math.round(camera.position.distanceTo(e.position)) }));
-    },
-    sync() { syncHud(); updateWorldHud(); },
+    enemyInfo() { return enemies.list.map((e) => ({ id: e.id, name: e.name, alive: e.alive, hp: e.hp, state: e.state, isBoss: !!e.isBoss, x: e.position.x, z: e.position.z, dist: Math.round(camera.position.distanceTo(e.position)) })); },
+    sync() { syncHud(); updateWorldHud(); syncPrompt(); },
   };
 }

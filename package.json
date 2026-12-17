@@ -1,9 +1,9 @@
 {
   "name": "trenchline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "TRENCHLINE — a code-drawn, browser-playable WWII cinematic FPS prototype.",
+  "description": "TRENCHLINE v0.2 — a code-drawn, five-chapter WWII cinematic browser FPS with three weapon slots, jumping, resupply and a procedural music score.",
   "scripts": {
     "build": "node build.mjs",
     "serve": "node serve.mjs",
